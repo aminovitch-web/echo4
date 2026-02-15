@@ -364,9 +364,33 @@ function ModelBadge({ label }: ModelBadgeProps) {
 
 function AssistantLoader() {
   return (
-    <span className="inline-flex items-center gap-2">
-      <span className="h-3 w-3 animate-spin rounded-full border-2 border-[var(--border)] border-t-[var(--primary)]" />
+    <span className="inline-flex items-center gap-1.5" aria-label="Assistant is typing">
+      <span
+        className="h-2 w-2 rounded-full bg-[var(--muted)]/80"
+        style={{ animation: "chatTypingDot 900ms ease-in-out infinite" }}
+      />
+      <span
+        className="h-2 w-2 rounded-full bg-[var(--muted)]/80"
+        style={{ animation: "chatTypingDot 900ms ease-in-out infinite 120ms" }}
+      />
+      <span
+        className="h-2 w-2 rounded-full bg-[var(--muted)]/80"
+        style={{ animation: "chatTypingDot 900ms ease-in-out infinite 240ms" }}
+      />
     </span>
+  );
+}
+
+function UserPanelIcon() {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      aria-hidden="true"
+      className="h-4 w-4"
+      fill="currentColor"
+    >
+      <path d="M10 2.5a4 4 0 1 1 0 8 4 4 0 0 1 0-8ZM3 16a5.5 5.5 0 0 1 11 0 1 1 0 1 1-2 0 3.5 3.5 0 1 0-7 0 1 1 0 1 1-2 0Zm13.2-9.2a1 1 0 0 1 1.4 0l.8.8.8-.8a1 1 0 1 1 1.4 1.4l-.8.8.8.8a1 1 0 1 1-1.4 1.4l-.8-.8-.8.8a1 1 0 1 1-1.4-1.4l.8-.8-.8-.8a1 1 0 0 1 0-1.4Z" />
+    </svg>
   );
 }
 
@@ -841,6 +865,9 @@ export default function ChatPage() {
   const [creatingConversation, setCreatingConversation] = useState(false);
   const [selectedModel, setSelectedModel] = useState<ChatModelId>(DEFAULT_CHAT_MODEL);
   const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
+  const [modelSelectorAnchorRect, setModelSelectorAnchorRect] = useState<DOMRect | null>(
+    null
+  );
   const [credits, setCredits] = useState<number | null>(null);
   const [subscriptionName, setSubscriptionName] = useState<string | null>(null);
   const [subscriptionStatus, setSubscriptionStatus] = useState<string | null>(null);
@@ -853,8 +880,10 @@ export default function ChatPage() {
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(
     null
   );
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);
+  const [isSidebarHoverExpanded, setIsSidebarHoverExpanded] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [isUserPanelOpen, setIsUserPanelOpen] = useState(false);
   const [openActionsConversationId, setOpenActionsConversationId] = useState<
     string | null
   >(null);
@@ -913,6 +942,8 @@ export default function ChatPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const skipInitialLoadConversationIdRef = useRef<string | null>(null);
+  const modelSelectorButtonRef = useRef<HTMLButtonElement | null>(null);
+  const modelSelectorMenuRef = useRef<HTMLDivElement | null>(null);
 
   const currentConversationTitle = useMemo(() => {
     const conversation = conversations.find((item) => item.id === currentConversationId);
@@ -922,6 +953,26 @@ export default function ChatPage() {
     () => getChatModelOption(selectedModel),
     [selectedModel]
   );
+  const modelSelectorMenuPosition = useMemo(() => {
+    if (!isModelSelectorOpen || !modelSelectorAnchorRect || typeof window === "undefined") {
+      return null;
+    }
+
+    const MENU_WIDTH = 144;
+    const MENU_HEIGHT = 132;
+    const VIEWPORT_PADDING = 8;
+    let left = modelSelectorAnchorRect.right - MENU_WIDTH;
+    left = Math.max(VIEWPORT_PADDING, left);
+    left = Math.min(left, window.innerWidth - MENU_WIDTH - VIEWPORT_PADDING);
+
+    let top = modelSelectorAnchorRect.bottom + 8;
+    if (top + MENU_HEIGHT > window.innerHeight - VIEWPORT_PADDING) {
+      top = Math.max(VIEWPORT_PADDING, modelSelectorAnchorRect.top - MENU_HEIGHT - 8);
+    }
+
+    return { top, left };
+  }, [isModelSelectorOpen, modelSelectorAnchorRect]);
+  const sidebarExpanded = !isSidebarCollapsed || isSidebarHoverExpanded;
 
   const conversationsByProjectId = useMemo(() => {
     const map = new Map<string, Conversation[]>();
@@ -1755,14 +1806,30 @@ export default function ChatPage() {
 
   useEffect(() => {
     const handleOutsideMenuClick = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null;
+      const target = event.target;
+      if (!(target instanceof Node)) {
+        return;
+      }
+
+      const clickedInsideModelSelector =
+        (modelSelectorButtonRef.current?.contains(target) ?? false) ||
+        (modelSelectorMenuRef.current?.contains(target) ?? false);
+
+      if (clickedInsideModelSelector) {
+        return;
+      }
+
+      if (!(target instanceof Element)) {
+        return;
+      }
+
       if (
-        target?.closest("[data-conversation-menu]") ||
-        target?.closest("[data-conversation-menu-button]") ||
-        target?.closest("[data-project-menu]") ||
-        target?.closest("[data-project-menu-button]") ||
-        target?.closest("[data-model-selector-menu]") ||
-        target?.closest("[data-model-selector-button]")
+        target.closest("[data-conversation-menu]") ||
+        target.closest("[data-conversation-menu-button]") ||
+        target.closest("[data-project-menu]") ||
+        target.closest("[data-project-menu-button]") ||
+        target.closest("[data-model-selector-menu]") ||
+        target.closest("[data-model-selector-button]")
       ) {
         return;
       }
@@ -1772,6 +1839,7 @@ export default function ChatPage() {
       setOpenProjectActionsProjectId(null);
       setProjectActionsAnchorRect(null);
       setIsModelSelectorOpen(false);
+      setModelSelectorAnchorRect(null);
     };
 
     document.addEventListener("mousedown", handleOutsideMenuClick);
@@ -1837,6 +1905,32 @@ export default function ChatPage() {
   }, [openProjectActionsProjectId]);
 
   useEffect(() => {
+    if (!isModelSelectorOpen) {
+      return;
+    }
+
+    const updateAnchor = () => {
+      const anchorButton = modelSelectorButtonRef.current;
+      if (!anchorButton) {
+        setIsModelSelectorOpen(false);
+        setModelSelectorAnchorRect(null);
+        return;
+      }
+
+      setModelSelectorAnchorRect(anchorButton.getBoundingClientRect());
+    };
+
+    updateAnchor();
+    window.addEventListener("resize", updateAnchor);
+    window.addEventListener("scroll", updateAnchor, true);
+
+    return () => {
+      window.removeEventListener("resize", updateAnchor);
+      window.removeEventListener("scroll", updateAnchor, true);
+    };
+  }, [isModelSelectorOpen]);
+
+  useEffect(() => {
     if (!isAuthenticated) {
       return;
     }
@@ -1865,11 +1959,14 @@ export default function ChatPage() {
   const handleSelectConversation = (conversationId: string) => {
     setCurrentConversationId(conversationId);
     setMobileSidebarOpen(false);
+    setIsSidebarHoverExpanded(false);
+    setIsUserPanelOpen(false);
     setOpenActionsConversationId(null);
     setActionsAnchorRect(null);
     setOpenProjectActionsProjectId(null);
     setProjectActionsAnchorRect(null);
     setIsModelSelectorOpen(false);
+    setModelSelectorAnchorRect(null);
   };
 
   const handleToggleProjectCollapse = (projectId: string) => {
@@ -2835,7 +2932,7 @@ export default function ChatPage() {
           className="pr-8"
           title={conversation.title}
         >
-          {isSidebarCollapsed ? (
+          {!sidebarExpanded ? (
             <div className="flex flex-col items-center gap-1">
               <span className="block text-center font-semibold">
                 {conversation.title.slice(0, 1).toUpperCase()}
@@ -2963,18 +3060,36 @@ export default function ChatPage() {
         </div>
       )}
 
-      <section className="mx-auto flex h-[calc(100vh-10.75rem)] w-full max-w-[1500px] overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-card)]">
+      <section className="relative mx-auto flex h-[calc(100vh-10.75rem)] w-full max-w-[1680px] overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-card)]">
         <div
           className={`fixed inset-0 z-20 bg-black/30 transition lg:hidden ${
             mobileSidebarOpen ? "opacity-100" : "pointer-events-none opacity-0"
           }`}
           onClick={() => setMobileSidebarOpen(false)}
         />
+        <div
+          className={`absolute inset-0 z-30 bg-black/25 transition ${
+            isUserPanelOpen ? "opacity-100" : "pointer-events-none opacity-0"
+          }`}
+          onClick={() => setIsUserPanelOpen(false)}
+        />
 
         <aside
+          onMouseEnter={() => {
+            if (isSidebarCollapsed) {
+              setIsSidebarHoverExpanded(true);
+            }
+          }}
+          onMouseLeave={() => {
+            if (isSidebarCollapsed) {
+              setIsSidebarHoverExpanded(false);
+            }
+          }}
           className={`absolute left-0 top-0 z-30 flex h-full flex-col border-r border-[var(--sidebar-border)] bg-[var(--sidebar)] transition-all duration-300 lg:relative lg:z-0 ${
             mobileSidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
-          } ${isSidebarCollapsed ? "w-20" : "w-80"}`}
+          } ${sidebarExpanded ? "w-80" : "w-80 lg:w-20"} ${
+            sidebarExpanded ? "opacity-100" : "lg:opacity-95"
+          }`}
         >
           <div className="flex items-center gap-2 border-b border-[var(--sidebar-border)] p-3">
             <button
@@ -2983,14 +3098,17 @@ export default function ChatPage() {
               disabled={creatingConversation}
               className="rounded-xl border border-[var(--accent-soft)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-[#f8f3e7] transition hover:bg-[#5f412e] disabled:cursor-not-allowed disabled:opacity-70"
             >
-              {isSidebarCollapsed ? "+" : creatingConversation ? "Creating..." : "New Chat"}
+              {!sidebarExpanded ? "+" : creatingConversation ? "Creating..." : "New Chat"}
             </button>
             <button
               type="button"
-              onClick={() => setIsSidebarCollapsed((value) => !value)}
+              onClick={() => {
+                setIsSidebarHoverExpanded(false);
+                setIsSidebarCollapsed((value) => !value);
+              }}
               className="ml-auto rounded-lg border border-[var(--sidebar-border)] px-2 py-1 text-xs text-[#dae3d8] transition hover:bg-[var(--sidebar-hover)]"
             >
-              {isSidebarCollapsed ? ">" : "<"}
+              {sidebarExpanded ? "<" : ">"}
             </button>
           </div>
 
@@ -2998,11 +3116,11 @@ export default function ChatPage() {
             {projects.length === 0 &&
               pinnedConversations.length === 0 &&
               regularConversations.length === 0 &&
-              !isSidebarCollapsed && (
+              sidebarExpanded && (
               <p className="px-2 py-3 text-sm text-[#d5dacd]">No conversations yet.</p>
             )}
 
-            {!isSidebarCollapsed && (
+            {sidebarExpanded && (
               <div className="flex items-center justify-between px-2 pb-1 pt-2">
                 <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#b7c1ae]">
                   Projects
@@ -3018,7 +3136,7 @@ export default function ChatPage() {
               </div>
             )}
 
-            {projects.length === 0 && !isSidebarCollapsed && (
+            {projects.length === 0 && sidebarExpanded && (
               <p className="px-2 pb-2 text-xs text-[#b7c1ae]">No projects yet.</p>
             )}
 
@@ -3053,7 +3171,7 @@ export default function ChatPage() {
                     title={project.name}
                   >
                     <FolderIndicator />
-                    {!isSidebarCollapsed && (
+                    {sidebarExpanded && (
                       <>
                         <span className="min-w-0 flex-1 truncate pr-7 font-medium">
                           {project.name}
@@ -3068,7 +3186,7 @@ export default function ChatPage() {
                     )}
                   </button>
 
-                  {!isSidebarCollapsed && (
+                  {sidebarExpanded && (
                     <button
                       type="button"
                       data-project-menu-button
@@ -3108,7 +3226,7 @@ export default function ChatPage() {
                   />
 
                   {!isCollapsed && (
-                    <div className={`mt-1 space-y-1 ${isSidebarCollapsed ? "" : "pl-2"}`}>
+                    <div className={`mt-1 space-y-1 ${sidebarExpanded ? "pl-2" : ""}`}>
                       {projectConversations.map((conversation) =>
                         renderConversationItem(conversation)
                       )}
@@ -3117,7 +3235,7 @@ export default function ChatPage() {
                 </div>
               );
             })}
-            {!isSidebarCollapsed && pinnedConversations.length > 0 && (
+            {sidebarExpanded && pinnedConversations.length > 0 && (
               <div className="px-2 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#b7c1ae]">
                 Pinned chats
               </div>
@@ -3125,7 +3243,7 @@ export default function ChatPage() {
 
             {pinnedConversations.map((conversation) => renderConversationItem(conversation))}
 
-            {!isSidebarCollapsed && regularConversations.length > 0 && (
+            {sidebarExpanded && regularConversations.length > 0 && (
               <div className="px-2 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#b7c1ae]">
                 Chats
               </div>
@@ -3134,7 +3252,7 @@ export default function ChatPage() {
             {regularConversations.map((conversation) => renderConversationItem(conversation))}
           </div>
 
-          {!isSidebarCollapsed && (
+          {sidebarExpanded && (
             <div className="space-y-2 border-t border-[var(--sidebar-border)] p-3">
               <Link
                 href="/settings"
@@ -3154,65 +3272,112 @@ export default function ChatPage() {
           )}
         </aside>
 
-        <div className="flex min-w-0 flex-1 flex-col bg-[color:var(--surface)]">
-          <header className="flex items-center gap-3 border-b border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 sm:px-6">
+        <div className="relative flex min-w-0 flex-1 flex-col bg-[color:var(--surface)]">
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_35%,rgba(255,255,255,0.14)_0%,rgba(255,255,255,0.06)_44%,transparent_82%)] opacity-35" />
+
+          <header className="relative z-10 flex items-center gap-2 border-b border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 sm:px-6 sm:py-3.5">
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
-              className="rounded-lg border border-[var(--border)] px-2 py-1 text-xs text-[var(--muted)] transition hover:bg-white lg:hidden"
+              className="rounded-lg border border-[var(--border)] px-2 py-0.5 text-xs text-[var(--muted)] transition hover:bg-white lg:hidden"
             >
               Menu
             </button>
-            <div className="flex min-w-0 flex-1 items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h1 className="truncate text-lg font-semibold text-[var(--primary)]">
+            <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
+              <div className="min-w-0 flex-1 pr-2">
+                <h1
+                  title={currentConversationTitle}
+                  className="break-words text-base font-semibold leading-snug text-[var(--primary)] sm:text-[17px]"
+                >
                   {currentConversationTitle}
                 </h1>
-                <p className="text-xs text-[var(--muted)]">Streaming-ready conversation workspace</p>
               </div>
-              <div className="relative">
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <button
+                    ref={modelSelectorButtonRef}
+                    type="button"
+                    data-model-selector-button
+                    onClick={(event) => {
+                      const anchorRect = event.currentTarget.getBoundingClientRect();
+                      setIsUserPanelOpen(false);
+                      setIsModelSelectorOpen((previous) => {
+                        const isOpening = !previous;
+                        setModelSelectorAnchorRect(isOpening ? anchorRect : null);
+                        return isOpening;
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full transition hover:opacity-90"
+                    title="Select model"
+                  >
+                    <ModelBadge label={selectedModelOption.badgeLabel} />
+                    <span className="text-xs text-[var(--muted)]">
+                      {isModelSelectorOpen ? "^" : "v"}
+                    </span>
+                  </button>
+                </div>
                 <button
                   type="button"
-                  data-model-selector-button
-                  onClick={() => setIsModelSelectorOpen((previous) => !previous)}
-                  className="inline-flex items-center gap-1 rounded-full transition hover:opacity-90"
-                  title="Select model"
+                  onClick={() => {
+                    setIsModelSelectorOpen(false);
+                    setModelSelectorAnchorRect(null);
+                    setIsUserPanelOpen((previous) => !previous);
+                  }}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] transition hover:text-[var(--primary)]"
+                  title="Toggle user panel"
                 >
-                  <ModelBadge label={selectedModelOption.badgeLabel} />
-                  <span className="text-xs text-[var(--muted)]">
-                    {isModelSelectorOpen ? "^" : "v"}
-                  </span>
+                  <UserPanelIcon />
                 </button>
-                {isModelSelectorOpen && (
-                  <div
-                    data-model-selector-menu
-                    className="absolute right-0 top-full z-40 mt-2 w-36 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[var(--shadow-card)]"
-                  >
-                    {CHAT_MODEL_OPTIONS.map((option) => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedModel(option.id);
-                          setIsModelSelectorOpen(false);
-                        }}
-                        className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm transition ${
-                          selectedModel === option.id
-                            ? "bg-[var(--surface-soft)] text-[var(--primary)]"
-                            : "text-[var(--foreground)] hover:bg-[var(--surface-soft)]"
-                        }`}
-                      >
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
             </div>
           </header>
 
-          <div className="relative flex-1 overflow-y-auto px-4 py-4 sm:px-6">
-            <div className="mx-auto w-full max-w-3xl space-y-4">
+          {isModelSelectorOpen &&
+            modelSelectorMenuPosition &&
+            typeof window !== "undefined" &&
+            createPortal(
+              <div
+                ref={modelSelectorMenuRef}
+                data-model-selector-menu
+                onMouseDown={(event) => event.stopPropagation()}
+                className="fixed z-[10060] w-36 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[var(--shadow-card)]"
+                style={{
+                  top: modelSelectorMenuPosition.top,
+                  left: modelSelectorMenuPosition.left,
+                }}
+              >
+                {CHAT_MODEL_OPTIONS.map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setSelectedModel(option.id);
+                      setIsModelSelectorOpen(false);
+                      setModelSelectorAnchorRect(null);
+                    }}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      setSelectedModel(option.id);
+                      setIsModelSelectorOpen(false);
+                      setModelSelectorAnchorRect(null);
+                    }}
+                    className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm transition ${
+                      selectedModel === option.id
+                        ? "bg-[var(--surface-soft)] text-[var(--primary)]"
+                        : "text-[var(--foreground)] hover:bg-[var(--surface-soft)]"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>,
+              document.body
+            )}
+
+          <div className="relative z-10 flex-1 overflow-y-auto px-4 py-4 sm:px-8">
+            <div className="mx-auto w-full max-w-[1080px] space-y-0">
               {!currentConversationId && (
                 <p className="text-sm text-[var(--muted)]">
                   Select a conversation or create a new one.
@@ -3223,7 +3388,10 @@ export default function ChatPage() {
                 <p className="text-sm text-[var(--muted)]">Start by sending your first message.</p>
               )}
 
-              {messages.map((message) => {
+              {messages.map((message, index) => {
+                const previousMessage = index > 0 ? messages[index - 1] : null;
+                const isGroupedWithPrevious =
+                  previousMessage?.role === message.role;
                 const imageAttachments = [
                   ...((message.attachments ?? []).filter(
                     (attachment) => attachment.type === "image"
@@ -3251,16 +3419,19 @@ export default function ChatPage() {
                 return (
                   <div
                     key={message.id}
-                    className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}
+                    className={`flex ${message.role === "user" ? "justify-end" : "justify-start"} ${
+                      index === 0 ? "" : isGroupedWithPrevious ? "mt-2.5" : "mt-6"
+                    }`}
+                    style={{ animation: "chatMessageIn 200ms ease-out" }}
                   >
                     <div
-                      className={`max-w-[92%] rounded-2xl text-sm shadow-[var(--shadow-soft)] sm:max-w-[80%] ${
+                      className={`max-w-[94%] rounded-[1.35rem] transition-[box-shadow,filter,transform] duration-200 hover:brightness-[1.01] sm:max-w-[86%] lg:max-w-[74%] ${
                         message.role === "user"
-                          ? "bg-[var(--primary)] text-[#f7f2e5]"
-                          : "border border-[var(--border)] bg-[var(--surface-soft)] text-[var(--foreground)]"
+                          ? "bg-[var(--primary)] text-[#f7f2e5] shadow-[0_8px_18px_rgba(27,68,47,0.20)] hover:shadow-[0_11px_22px_rgba(27,68,47,0.24)]"
+                          : "border border-[var(--border)]/95 bg-[var(--surface-soft)] text-[var(--foreground)] shadow-[0_10px_24px_rgba(17,35,28,0.09)] hover:shadow-[0_12px_28px_rgba(17,35,28,0.12)]"
                       }`}
                     >
-                      <div className="space-y-2 px-3 py-3">
+                      <div className="space-y-2.5 px-4 py-4">
                         {imageAttachments.length > 0 && (
                           <div className="flex flex-wrap gap-2">
                             {imageAttachments.map((attachment, index) => (
@@ -3291,7 +3462,17 @@ export default function ChatPage() {
                             ))}
                           </div>
                         )}
-                        {hasVisibleText && <p className="leading-relaxed">{message.content}</p>}
+                        {hasVisibleText && (
+                          <p
+                            className={`max-w-[68ch] whitespace-pre-wrap ${
+                              message.role === "assistant"
+                                ? "text-[15px] leading-[1.78]"
+                                : "text-[14px] leading-[1.65]"
+                            }`}
+                          >
+                            {message.content}
+                          </p>
+                        )}
                         {assistantIsStreaming && (
                           <div className={hasVisibleText ? "pt-1" : ""}>
                             <AssistantLoader />
@@ -3307,8 +3488,8 @@ export default function ChatPage() {
             </div>
           </div>
 
-          <div className="border-t border-[var(--border)] bg-[var(--surface-soft)] px-4 py-4 sm:px-6">
-            <div className="mx-auto w-full max-w-3xl">
+          <div className="sticky bottom-0 z-20 border-t border-[var(--border)] bg-[var(--surface-soft)] px-4 py-5 shadow-[0_-10px_24px_rgba(17,35,28,0.07)] backdrop-blur-sm sm:px-8">
+            <div className="mx-auto w-full max-w-[1080px]">
               {error && (
                 <p className="alert-error mb-3 rounded-xl px-3 py-2 text-sm">{error}</p>
               )}
@@ -3366,9 +3547,12 @@ export default function ChatPage() {
                 </div>
               )}
 
-              <form onSubmit={handleSubmit} className="flex gap-2">
+              <form
+                onSubmit={handleSubmit}
+                className="flex gap-3 rounded-2xl border border-[var(--border)]/90 bg-[var(--surface)]/95 p-2 shadow-[0_10px_26px_rgba(17,35,28,0.08)]"
+              >
                 {voiceInputState === "recording" || voiceInputState === "processing" ? (
-                  <div className="flex w-full items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+                  <div className="flex w-full items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 shadow-[0_8px_20px_rgba(17,35,28,0.06)]">
                     <div className="inline-flex items-center gap-2 text-sm font-medium text-[var(--danger-text)]">
                       <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--danger-text)]" />
                       {formatRecordingTimer(recordingSeconds)}
@@ -3382,7 +3566,7 @@ export default function ChatPage() {
                         <button
                           type="button"
                           onClick={handleCancelVoiceInput}
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] text-sm font-semibold text-[var(--muted)] transition hover:text-[var(--primary)]"
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] text-sm font-semibold text-[var(--muted)] transition hover:text-[var(--primary)]"
                           title="Cancel recording"
                           aria-label="Cancel recording"
                         >
@@ -3391,7 +3575,7 @@ export default function ChatPage() {
                         <button
                           type="button"
                           onClick={handleStopVoiceRecording}
-                          className="inline-flex h-9 items-center justify-center rounded-lg border border-red-300 bg-red-50 px-3 text-xs font-semibold text-red-600 transition hover:opacity-90"
+                          className="inline-flex h-10 items-center justify-center rounded-xl border border-red-300 bg-red-50 px-4 text-xs font-semibold text-red-600 transition hover:opacity-90"
                           title="Stop and transcribe"
                           aria-label="Stop and transcribe"
                         >
@@ -3410,7 +3594,7 @@ export default function ChatPage() {
                       disabled={loading || creatingConversation}
                       aria-label="Upload image"
                       title="Upload image"
-                      className="inline-flex items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-semibold text-[var(--muted)] transition hover:text-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-60"
+                      className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-sm font-semibold text-[var(--muted)] transition hover:text-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       +
                     </button>
@@ -3419,7 +3603,7 @@ export default function ChatPage() {
                       value={input}
                       onChange={(event) => setInput(event.target.value)}
                       placeholder="Type your message..."
-                      className="input-base flex-1 rounded-xl px-3 py-2 text-sm transition"
+                      className="input-base flex-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-[15px] leading-6 shadow-[0_6px_16px_rgba(17,35,28,0.05)] transition focus:border-[var(--accent)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-soft)]"
                     />
                     <button
                       type="button"
@@ -3429,7 +3613,7 @@ export default function ChatPage() {
                       disabled={loading || creatingConversation}
                       aria-label="Start voice recording"
                       title="Start voice recording"
-                      className="inline-flex items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--muted)] transition hover:text-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-60"
+                      className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-sm text-[var(--muted)] transition hover:text-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <MicIcon />
                     </button>
@@ -3442,7 +3626,7 @@ export default function ChatPage() {
                           pendingImageAttachments.length === 0) ||
                         voiceInputState !== "idle"
                       }
-                      className="btn-primary rounded-xl px-4 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-70"
+                      className="btn-primary h-12 min-w-[102px] rounded-2xl px-6 py-3 text-sm font-semibold shadow-[0_11px_26px_rgba(27,68,47,0.28)] transition disabled:cursor-not-allowed disabled:opacity-70"
                     >
                       {loading ? "Sending..." : "Send"}
                     </button>
@@ -3453,13 +3637,29 @@ export default function ChatPage() {
           </div>
         </div>
 
-        <aside className="hidden w-80 flex-col border-l border-[var(--border)] bg-[var(--surface-soft)] xl:flex">
-          <div className="border-b border-[var(--border)] p-4">
-            <p className="text-sm font-semibold text-[var(--primary)]">User Panel</p>
-            <p className="mt-1 text-xs text-[var(--muted)]">Account and quick settings</p>
+        <aside
+          className={`absolute inset-y-0 right-0 z-40 flex w-80 max-w-[92vw] flex-col border-l border-[var(--border)] bg-[var(--surface-soft)] shadow-[var(--shadow-card)] transition-transform duration-300 ${
+            isUserPanelOpen ? "translate-x-0" : "translate-x-full"
+          }`}
+        >
+          <div className="flex items-center justify-between border-b border-[var(--border)] p-4">
+            <div>
+              <p className="text-sm font-semibold text-[var(--primary)]">User Panel</p>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                Account and quick settings
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsUserPanelOpen(false)}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] text-xs text-[var(--muted)] transition hover:bg-[var(--surface)]"
+              title="Close panel"
+            >
+              X
+            </button>
           </div>
 
-          <div className="space-y-3 p-4">
+          <div className="space-y-3 overflow-y-auto p-4">
             <article className="app-card rounded-xl p-4">
               <p className="text-xs uppercase tracking-[0.14em] text-[var(--muted)]">Email</p>
               <p className="mt-1 truncate text-sm font-semibold text-[var(--primary)]">
@@ -3512,12 +3712,14 @@ export default function ChatPage() {
 
             <Link
               href="/dashboard"
+              onClick={() => setIsUserPanelOpen(false)}
               className="btn-primary inline-flex w-full justify-center rounded-lg px-3 py-2 text-sm font-medium transition"
             >
               Back to Dashboard
             </Link>
             <Link
               href="/settings"
+              onClick={() => setIsUserPanelOpen(false)}
               className="btn-secondary inline-flex w-full justify-center rounded-lg px-3 py-2 text-sm font-medium transition"
             >
               Settings
@@ -3525,6 +3727,31 @@ export default function ChatPage() {
           </div>
         </aside>
       </section>
+
+      <style jsx global>{`
+        @keyframes chatMessageIn {
+          from {
+            opacity: 0;
+            transform: translateY(3px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0);
+          }
+        }
+
+        @keyframes chatTypingDot {
+          0%,
+          100% {
+            opacity: 0.35;
+            transform: translateY(0);
+          }
+          50% {
+            opacity: 1;
+            transform: translateY(-2px);
+          }
+        }
+      `}</style>
 
       {previewImageUrl && (
         <div

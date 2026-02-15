@@ -128,6 +128,28 @@ const STOP_WORDS = new Set([
   "your",
 ]);
 
+const TITLE_TRAILING_STOP_WORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "au",
+  "aux",
+  "d",
+  "de",
+  "des",
+  "du",
+  "en",
+  "et",
+  "for",
+  "la",
+  "le",
+  "les",
+  "of",
+  "or",
+  "the",
+  "to",
+]);
+
 const getUserCredits = async (dbClient: SupabaseClient, userId: string) => {
   const { data, error } = await dbClient
     .from("profiles")
@@ -153,6 +175,15 @@ const sanitizeConversationTitle = (value: string) => {
     .replace(/[\s\p{P}\p{S}]+$/gu, "");
   const normalizedWhitespace = withoutEdgePunctuation.replace(/\s+/g, " ").trim();
   const words = normalizedWhitespace.split(" ").filter(Boolean).slice(0, 7);
+
+  while (words.length > 0) {
+    const lastWord = words[words.length - 1]?.toLowerCase();
+    if (!lastWord || !TITLE_TRAILING_STOP_WORDS.has(lastWord)) {
+      break;
+    }
+    words.pop();
+  }
+
   return words.join(" ").slice(0, MAX_CONVERSATION_TITLE_LENGTH).trim();
 };
 
