@@ -1,0 +1,182 @@
+"use client";
+
+import Link from "next/link";
+import { FormEvent, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { supabase } from "@/lib/supabase";
+
+export default function LoginPage() {
+  const router = useRouter();
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const checkSession = async () => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      if (!isMounted) {
+        return;
+      }
+
+      if (session) {
+        router.replace("/chat");
+        return;
+      }
+
+      setCheckingSession(false);
+    };
+
+    void checkSession();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session) {
+        router.replace("/chat");
+        return;
+      }
+
+      setCheckingSession(false);
+    });
+
+    return () => {
+      isMounted = false;
+      subscription.unsubscribe();
+    };
+  }, [router]);
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setLoading(true);
+    setErrorMessage("");
+
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+
+    if (error) {
+      setErrorMessage(error.message);
+      setLoading(false);
+      return;
+    }
+
+    router.replace("/chat");
+  };
+
+  if (checkingSession) {
+    return (
+      <main className="app-shell flex min-h-screen items-center justify-center py-8 sm:py-10">
+        <p className="text-sm text-[var(--muted)]">Checking session...</p>
+      </main>
+    );
+  }
+
+  return (
+    <main className="app-shell flex min-h-screen items-center justify-center py-8 sm:py-10">
+      <section className="grid w-full max-w-7xl items-center gap-8 lg:grid-cols-2 lg:gap-12">
+        <article className="hero-panel relative flex min-h-[400px] flex-col justify-center overflow-hidden rounded-3xl p-10 lg:min-h-[440px] lg:p-16">
+          <div className="absolute inset-x-10 top-10 h-px neon-line opacity-80" />
+          <div className="absolute bottom-12 right-10 h-px w-1/2 neon-line opacity-70" />
+          <div className="absolute -right-16 -top-16 h-48 w-48 rounded-full bg-[var(--highlight-soft)] blur-3xl" />
+          <div className="absolute -left-16 bottom-10 h-40 w-40 rounded-full bg-[var(--highlight-soft)] blur-3xl" />
+
+          <p className="relative text-xs font-semibold uppercase tracking-[0.2em] text-[#dcfce9]">
+            Welcome to ECHO4
+          </p>
+          <h1 className="relative mt-4 max-w-2xl text-4xl font-semibold leading-tight sm:text-5xl">
+            Your AI conversations, powered by GPT-4o
+          </h1>
+          <p className="relative mt-5 max-w-xl text-base text-[#d8efe0]">
+            Collaborate faster, keep context across sessions, and turn prompts into
+            production-ready output in one focused workspace.
+          </p>
+          <p className="relative mt-6 text-sm opacity-80">
+            Trusted by thousands of users &bull; Secure &bull; Context-aware sessions
+          </p>
+          <div className="relative mt-8 grid gap-3 text-sm sm:grid-cols-2">
+            <div className="rounded-xl border border-[#89eab7]/40 bg-[#173026]/55 px-4 py-3">
+              Context-aware chat threads
+            </div>
+            <div className="rounded-xl border border-[#89eab7]/40 bg-[#173026]/55 px-4 py-3">
+              Secure workspace memory
+            </div>
+          </div>
+        </article>
+
+        <section className="app-card flex min-h-[400px] flex-col justify-center rounded-3xl p-10 lg:min-h-[440px] lg:p-12">
+          <div className="mb-7 flex items-center justify-between">
+            <h2 className="text-2xl font-semibold text-[var(--primary)]">Account Access</h2>
+            <p className="text-xs font-medium uppercase tracking-[0.16em] text-[var(--accent)]">
+              Auth
+            </p>
+          </div>
+
+          <div className="mb-8 inline-flex rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-1.5">
+            <Link
+              href="/login"
+              className="rounded-lg bg-[var(--primary)] px-6 py-3 text-base font-medium text-[#f7f2e5]"
+            >
+              Log in
+            </Link>
+            <Link
+              href="/signup"
+              className="rounded-lg px-6 py-3 text-base font-medium text-[var(--muted)] transition hover:text-[var(--primary)]"
+            >
+              Sign up
+            </Link>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-6">
+            <div>
+              <label htmlFor="email" className="mb-2 block text-sm font-medium text-[var(--muted)]">
+                Email
+              </label>
+              <input
+                id="email"
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                required
+                className="input-base w-full rounded-xl px-4 py-3 text-sm transition"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="password" className="mb-2 block text-sm font-medium text-[var(--muted)]">
+                Password
+              </label>
+              <input
+                id="password"
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+                className="input-base w-full rounded-xl px-4 py-3 text-sm transition"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="btn-primary w-full rounded-xl px-4 py-3 text-base font-medium transition disabled:cursor-not-allowed disabled:opacity-70"
+            >
+              {loading ? "Logging in..." : "Log in"}
+            </button>
+          </form>
+
+          {errorMessage && (
+            <p className="alert-error mt-4 rounded-xl px-3 py-2 text-sm">
+              {errorMessage}
+            </p>
+          )}
+        </section>
+      </section>
+    </main>
+  );
+}
+

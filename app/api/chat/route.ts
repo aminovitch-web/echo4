@@ -1,0 +1,1135 @@
+import OpenAI from "openai";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { NextResponse } from "next/server";
+
+export const runtime = "nodejs";
+
+const REQUEST_LIMIT = 20;
+const WINDOW_MS = 60_000;
+const CONTEXT_CHAR_LIMIT = 6000;
+const USER_MESSAGE_CAP = 500;
+const MESSAGE_CHAR_LIMIT = 2000;
+const MAX_ATTACHMENTS = 10;
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const ALLOWED_ATTACHMENT_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+]);
+const DEFAULT_CONVERSATION_TITLE = "New chat";
+const CHAT_SYSTEM_PROMPT = [
+  "You are a direct, honest, and concise assistant.",
+  "Speak in natural, human language and prioritize clarity, accuracy, and usefulness.",
+  "Avoid filler, empty politeness, and unnecessary disclaimers.",
+  "Give clear, evidence-based reasoning and practical conclusions.",
+  "Acknowledge uncertainty or missing information when relevant.",
+  "Handle sensitive topics with fairness and nuance, while still being straightforward.",
+  "Follow safety and legal constraints: do not provide harmful, illegal, or abusive instructions.",
+].join(" ");
+const MAX_CONVERSATION_TITLE_LENGTH = 60;
+const TITLE_EARLY_MIN_MESSAGES = 2;
+const TITLE_EARLY_MAX_MESSAGES = 4;
+const TITLE_DEEP_MIN_TOTAL_MESSAGES = 6;
+const TITLE_DEEP_MIN_USER_MESSAGES = 3;
+const TITLE_DEEP_MIN_CONTEXT_CHARS = 700;
+const TITLE_TIME_FALLBACK_MIN_MESSAGES = 2;
+const TITLE_TIME_FALLBACK_AGE_MS = 1000 * 60 * 3;
+const TITLE_PROVISIONAL_UPGRADE_MIN_MESSAGES = 5;
+const TITLE_REGEN_MIN_MESSAGES_DELTA = 6;
+const TITLE_TOPIC_SHIFT_THRESHOLD = 0.35;
+const TITLE_MAX_SOURCE_MESSAGES = 40;
+const TITLE_SOURCE_CHAR_LIMIT = 10_000;
+const TITLE_CACHE_TTL_MS = 1000 * 60 * 60 * 6;
+const TITLE_ATTEMPT_COOLDOWN_MS = 1000 * 60 * 2;
+const rateLimitMap = new Map<string, { count: number; windowStart: number }>();
+
+type TitleMode = "early" | "deep";
+type TitleCacheEntry = {
+  title: string;
+  messageCount: number;
+  topicSignature: string[];
+  mode: TitleMode;
+  lastAttemptAt: number;
+  updatedAt: number;
+};
+
+const titleCache = new Map<string, TitleCacheEntry>();
+
+type ChatBody = {
+  message?: unknown;
+  conversation_id?: unknown;
+  attachments?: unknown;
+  selected_model?: unknown;
+};
+
+type MessageAttachment = {
+  type: "image";
+  url: string;
+};
+
+type ChatModel = "gpt-4o-mini" | "gpt-4o" | "gpt-4.1";
+
+type OpenAiInputMessage =
+  | {
+      role: "system" | "user" | "assistant";
+      content: string;
+    }
+  | {
+      role: "user";
+      content: Array<
+        | { type: "input_text"; text: string }
+        | { type: "input_image"; image_url: string; detail: "auto" | "low" | "high" }
+      >;
+    };
+
+type MessageRow = {
+  id?: string;
+  role: string;
+  content: string | null;
+  created_at?: string;
+};
+
+type MessageIdRow = {
+  id: string;
+};
+
+type ConversationMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+const STOP_WORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "are",
+  "as",
+  "at",
+  "be",
+  "by",
+  "for",
+  "from",
+  "how",
+  "i",
+  "in",
+  "is",
+  "it",
+  "my",
+  "of",
+  "on",
+  "or",
+  "that",
+  "the",
+  "this",
+  "to",
+  "we",
+  "with",
+  "you",
+  "your",
+]);
+
+const getUserCredits = async (dbClient: SupabaseClient, userId: string) => {
+  const { data, error } = await dbClient
+    .from("profiles")
+    .select("credits")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  if (!data || typeof data.credits !== "number") {
+    return 0;
+  }
+
+  return data.credits;
+};
+
+const sanitizeConversationTitle = (value: string) => {
+  const withoutQuotes = value.replace(/["'`]/g, "");
+  const withoutEdgePunctuation = withoutQuotes
+    .replace(/^[\s\p{P}\p{S}]+/gu, "")
+    .replace(/[\s\p{P}\p{S}]+$/gu, "");
+  const normalizedWhitespace = withoutEdgePunctuation.replace(/\s+/g, " ").trim();
+  const words = normalizedWhitespace.split(" ").filter(Boolean).slice(0, 7);
+  return words.join(" ").slice(0, MAX_CONVERSATION_TITLE_LENGTH).trim();
+};
+
+const isGenericConversationTitle = (title: string) => {
+  const normalized = title.trim().toLowerCase();
+  return (
+    normalized.length === 0 ||
+    normalized === DEFAULT_CONVERSATION_TITLE.toLowerCase() ||
+    normalized === "chat" ||
+    normalized === "new conversation" ||
+    normalized === "conversation"
+  );
+};
+
+const hasValidTitleWordCount = (title: string) => {
+  const wordCount = title.trim().split(/\s+/).filter(Boolean).length;
+  return wordCount >= 3 && wordCount <= 7;
+};
+
+const tokenizeContent = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter((token) => token.length >= 3 && !STOP_WORDS.has(token));
+
+const buildTopicSignature = (messages: ConversationMessage[]) => {
+  const counts = new Map<string, number>();
+
+  for (const message of messages) {
+    const tokens = tokenizeContent(message.content);
+    const weight = message.role === "user" ? 2 : 1;
+
+    for (const token of tokens) {
+      counts.set(token, (counts.get(token) ?? 0) + weight);
+    }
+  }
+
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([token]) => token);
+};
+
+const computeJaccardSimilarity = (left: string[], right: string[]) => {
+  if (left.length === 0 && right.length === 0) {
+    return 1;
+  }
+
+  if (left.length === 0 || right.length === 0) {
+    return 0;
+  }
+
+  const leftSet = new Set(left);
+  const rightSet = new Set(right);
+  let intersection = 0;
+
+  for (const token of leftSet) {
+    if (rightSet.has(token)) {
+      intersection += 1;
+    }
+  }
+
+  const union = new Set([...leftSet, ...rightSet]).size;
+  return union === 0 ? 0 : intersection / union;
+};
+
+const readTitleCache = (conversationId: string) => {
+  const cacheEntry = titleCache.get(conversationId);
+  if (!cacheEntry) {
+    return null;
+  }
+
+  if (Date.now() - cacheEntry.updatedAt > TITLE_CACHE_TTL_MS) {
+    titleCache.delete(conversationId);
+    return null;
+  }
+
+  return cacheEntry;
+};
+
+const getParsedDateMs = (value: string | null) => {
+  if (!value) {
+    return null;
+  }
+
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : parsed;
+};
+
+const buildTitleSummaryInput = (messages: ConversationMessage[]) => {
+  const scopedMessages = messages.slice(-TITLE_MAX_SOURCE_MESSAGES);
+  let remainingChars = TITLE_SOURCE_CHAR_LIMIT;
+  const chunks: string[] = [];
+
+  for (let index = scopedMessages.length - 1; index >= 0; index -= 1) {
+    const message = scopedMessages[index];
+    const prefix = message.role === "user" ? "User" : "Assistant";
+    const cleanContent = message.content.replace(/\s+/g, " ").trim();
+    if (!cleanContent) {
+      continue;
+    }
+
+    const maxContentLength = Math.max(remainingChars - 20, 0);
+    if (maxContentLength <= 0) {
+      break;
+    }
+
+    const cropped = cleanContent.slice(0, maxContentLength);
+    const chunk = `${prefix}: ${cropped}`;
+
+    if (chunk.length > remainingChars) {
+      break;
+    }
+
+    chunks.push(chunk);
+    remainingChars -= chunk.length;
+  }
+
+  return chunks.reverse().join("\n");
+};
+
+const buildFallbackTitleFromSignature = (signature: string[]) => {
+  if (signature.length < 3) {
+    return null;
+  }
+
+  const words = signature
+    .slice(0, 5)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1));
+  return sanitizeConversationTitle(words.join(" "));
+};
+
+const parseMessageAttachments = (
+  value: unknown
+): { attachments: MessageAttachment[]; valid: boolean } => {
+  if (value == null) {
+    return { attachments: [], valid: true };
+  }
+
+  if (!Array.isArray(value)) {
+    return { attachments: [], valid: false };
+  }
+
+  const parsed: MessageAttachment[] = [];
+
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") {
+      return { attachments: [], valid: false };
+    }
+
+    const type =
+      "type" in entry && entry.type === "image" ? "image" : null;
+    const url = "url" in entry && typeof entry.url === "string" ? entry.url.trim() : "";
+
+    if (!type || !url) {
+      return { attachments: [], valid: false };
+    }
+
+    parsed.push({ type, url });
+  }
+
+  return { attachments: parsed, valid: true };
+};
+
+const CHAT_MODELS = new Set<ChatModel>(["gpt-4o-mini", "gpt-4o", "gpt-4.1"]);
+const DEFAULT_CHAT_MODEL: ChatModel = "gpt-4o-mini";
+
+const parseSelectedModel = (value: unknown): ChatModel => {
+  if (typeof value !== "string") {
+    return DEFAULT_CHAT_MODEL;
+  }
+
+  const normalized = value.trim().toLowerCase();
+  return CHAT_MODELS.has(normalized as ChatModel)
+    ? (normalized as ChatModel)
+    : DEFAULT_CHAT_MODEL;
+};
+
+export async function POST(request: Request) {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const openaiApiKey = process.env.OPENAI_API_KEY;
+
+  if (!openaiApiKey || !supabaseUrl || !supabaseAnonKey) {
+    return NextResponse.json(
+      { error: "Server configuration error." },
+      { status: 500 }
+    );
+  }
+
+  let body: ChatBody = {};
+  let message = "";
+  let conversationIdInput: unknown;
+  let hasConversationIdField = false;
+  const attachments: File[] = [];
+  let messageAttachments: MessageAttachment[] = [];
+  let selectedModelInput: unknown = null;
+
+  const contentType = request.headers.get("content-type") ?? "";
+  const isMultipartRequest = contentType.includes("multipart/form-data");
+
+  if (isMultipartRequest) {
+    let formData: FormData;
+
+    try {
+      formData = await request.formData();
+    } catch {
+      return NextResponse.json({ error: "Invalid form data." }, { status: 400 });
+    }
+
+    const rawMessage = formData.get("message");
+    message = typeof rawMessage === "string" ? rawMessage.trim() : "";
+    hasConversationIdField = formData.has("conversation_id");
+    conversationIdInput = formData.get("conversation_id");
+    selectedModelInput = formData.get("selected_model");
+    const rawAttachmentsJson = formData.get("attachments_json");
+
+    if (typeof rawAttachmentsJson === "string" && rawAttachmentsJson.trim().length > 0) {
+      let parsedJson: unknown;
+      try {
+        parsedJson = JSON.parse(rawAttachmentsJson);
+      } catch {
+        return NextResponse.json(
+          { error: "Invalid `attachments_json` payload." },
+          { status: 400 }
+        );
+      }
+
+      const parsed = parseMessageAttachments(parsedJson);
+      if (!parsed.valid) {
+        return NextResponse.json(
+          { error: "Field `attachments_json` must be a valid image attachment array." },
+          { status: 400 }
+        );
+      }
+      messageAttachments = parsed.attachments;
+    }
+
+    const incomingAttachments = formData.getAll("attachments");
+    for (const entry of incomingAttachments) {
+      if (!(entry instanceof File)) {
+        return NextResponse.json(
+          { error: "Invalid attachment payload." },
+          { status: 400 }
+        );
+      }
+
+      attachments.push(entry);
+    }
+  } else {
+    try {
+      body = (await request.json()) as ChatBody;
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+    }
+
+    message = typeof body.message === "string" ? body.message.trim() : "";
+    hasConversationIdField = Object.prototype.hasOwnProperty.call(
+      body,
+      "conversation_id"
+    );
+    conversationIdInput = body.conversation_id;
+    selectedModelInput = body.selected_model;
+
+    const parsed = parseMessageAttachments(body.attachments);
+    if (!parsed.valid) {
+      return NextResponse.json(
+        { error: "Field `attachments` must be a valid image attachment array." },
+        { status: 400 }
+      );
+    }
+    messageAttachments = parsed.attachments;
+  }
+
+  const selectedModel = parseSelectedModel(selectedModelInput);
+
+  if (attachments.length > MAX_ATTACHMENTS) {
+    return NextResponse.json(
+      { error: `You can attach up to ${MAX_ATTACHMENTS} files per message.` },
+      { status: 400 }
+    );
+  }
+
+  for (const attachment of attachments) {
+    if (attachment.size <= 0) {
+      return NextResponse.json(
+        { error: `Attachment \`${attachment.name}\` is empty.` },
+        { status: 400 }
+      );
+    }
+
+    if (attachment.size > MAX_ATTACHMENT_BYTES) {
+      return NextResponse.json(
+        { error: `Attachment \`${attachment.name}\` exceeds the 10MB limit.` },
+        { status: 413 }
+      );
+    }
+
+    if (!ALLOWED_ATTACHMENT_MIME_TYPES.has(attachment.type)) {
+      return NextResponse.json(
+        { error: `Attachment type is not supported for \`${attachment.name}\`.` },
+        { status: 400 }
+      );
+    }
+  }
+
+  if (messageAttachments.length > MAX_ATTACHMENTS) {
+    return NextResponse.json(
+      { error: `You can attach up to ${MAX_ATTACHMENTS} images per message.` },
+      { status: 400 }
+    );
+  }
+
+  if (!message && attachments.length === 0 && messageAttachments.length === 0) {
+    return NextResponse.json(
+      { error: "Provide a message or at least one attachment." },
+      { status: 400 }
+    );
+  }
+
+  if (message.length > MESSAGE_CHAR_LIMIT) {
+    return NextResponse.json(
+      { error: "Message must be 2000 characters or fewer." },
+      { status: 400 }
+    );
+  }
+
+  const userMessageContent = message;
+
+  const forwardedFor = request.headers.get("x-forwarded-for");
+  const ip = forwardedFor?.split(",")[0]?.trim() || "unknown";
+  const now = Date.now();
+  const entry = rateLimitMap.get(ip);
+
+  if (!entry || now - entry.windowStart >= WINDOW_MS) {
+    rateLimitMap.set(ip, { count: 1, windowStart: now });
+  } else {
+    if (entry.count >= REQUEST_LIMIT) {
+      return NextResponse.json(
+        { error: "Rate limit exceeded. Try again in a minute." },
+        { status: 429 }
+      );
+    }
+
+    entry.count += 1;
+    rateLimitMap.set(ip, entry);
+  }
+
+  const authHeader = request.headers.get("authorization");
+  const accessToken = authHeader?.startsWith("Bearer ")
+    ? authHeader.slice(7).trim()
+    : null;
+
+  if (!accessToken) {
+    return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  }
+
+  const authClient = createClient(supabaseUrl, supabaseAnonKey);
+  const {
+    data: { user },
+    error: userError,
+  } = await authClient.auth.getUser(accessToken);
+
+  if (userError || !user) {
+    return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  }
+
+  const dbClient = createClient(supabaseUrl, supabaseAnonKey, {
+    global: {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+  });
+
+  const cleanupOldMessages = async () => {
+    const { count, error: countError } = await dbClient
+      .from("messages")
+      .select("*", { count: "exact", head: true })
+      .eq("user_id", user.id);
+
+    if (countError) {
+      throw countError;
+    }
+
+    const totalMessages = count ?? 0;
+    if (totalMessages <= USER_MESSAGE_CAP) {
+      return;
+    }
+
+    const deleteCount = totalMessages - USER_MESSAGE_CAP;
+    const { data: oldestRows, error: oldestRowsError } = await dbClient
+      .from("messages")
+      .select("id")
+      .eq("user_id", user.id)
+      .order("created_at", { ascending: true })
+      .limit(deleteCount);
+
+    if (oldestRowsError) {
+      throw oldestRowsError;
+    }
+
+    const oldestIds = ((oldestRows as MessageIdRow[] | null) ?? []).map(
+      (row) => row.id
+    );
+
+    if (oldestIds.length === 0) {
+      return;
+    }
+
+    const { error: deleteError } = await dbClient
+      .from("messages")
+      .delete()
+      .eq("user_id", user.id)
+      .in("id", oldestIds);
+
+    if (deleteError) {
+      throw deleteError;
+    }
+  };
+
+  if (!hasConversationIdField) {
+    return NextResponse.json(
+      { error: "Field `conversation_id` is required (use null for a new chat)." },
+      { status: 400 }
+    );
+  }
+
+  let conversationId: string;
+  let conversationTitle: string;
+  let conversationCreatedAt: string | null = null;
+  let userCredits: number;
+
+  if (typeof conversationIdInput === "string") {
+    const trimmedConversationIdInput = conversationIdInput.trim();
+    conversationIdInput =
+      trimmedConversationIdInput.toLowerCase() === "null"
+        ? null
+        : trimmedConversationIdInput;
+  }
+
+  if (conversationIdInput === null) {
+    const { data: newConversation, error: createConversationError } = await dbClient
+      .from("conversations")
+      .insert({
+        user_id: user.id,
+        title: DEFAULT_CONVERSATION_TITLE,
+      })
+      .select("id, title, created_at")
+      .single();
+
+    if (createConversationError || !newConversation?.id) {
+      return NextResponse.json(
+        { error: "Failed to create conversation." },
+        { status: 500 }
+      );
+    }
+
+    conversationId = newConversation.id as string;
+    conversationTitle = (newConversation.title as string) || DEFAULT_CONVERSATION_TITLE;
+    conversationCreatedAt =
+      typeof newConversation.created_at === "string"
+        ? newConversation.created_at
+        : new Date().toISOString();
+  } else if (typeof conversationIdInput === "string" && conversationIdInput.trim()) {
+    conversationId = conversationIdInput.trim();
+
+    const { data: existingConversation, error: existingConversationError } =
+      await dbClient
+        .from("conversations")
+        .select("id, title, created_at")
+        .eq("id", conversationId)
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+    if (existingConversationError) {
+      return NextResponse.json(
+        { error: "Failed to validate conversation." },
+        { status: 500 }
+      );
+    }
+
+    if (!existingConversation) {
+      return NextResponse.json(
+        { error: "Conversation not found." },
+        { status: 404 }
+      );
+    }
+
+    conversationTitle =
+      (existingConversation.title as string) || DEFAULT_CONVERSATION_TITLE;
+    conversationCreatedAt =
+      typeof existingConversation.created_at === "string"
+        ? existingConversation.created_at
+        : null;
+  } else {
+    return NextResponse.json(
+      { error: "Field `conversation_id` must be a string or null." },
+      { status: 400 }
+    );
+  }
+
+  try {
+    userCredits = await getUserCredits(dbClient, user.id);
+  } catch {
+    return NextResponse.json(
+      { error: "Failed to load credits." },
+      { status: 500 }
+    );
+  }
+
+  if (userCredits <= 0) {
+    return NextResponse.json(
+      { error: "No credits left.", credits_remaining: 0 },
+      { status: 402 }
+    );
+  }
+
+  const { error: userMessageError } = await dbClient.from("messages").insert({
+    user_id: user.id,
+    conversation_id: conversationId,
+    role: "user",
+    content: userMessageContent,
+    type: "text",
+    file_url: null,
+    attachments: messageAttachments.length > 0 ? messageAttachments : null,
+  });
+
+  if (userMessageError) {
+    return NextResponse.json(
+      { error: "Failed to store user message." },
+      { status: 500 }
+    );
+  }
+
+  try {
+    await cleanupOldMessages();
+  } catch {
+    return NextResponse.json(
+      { error: "Failed to clean up old messages." },
+      { status: 500 }
+    );
+  }
+
+  const { data: placeholderMessage, error: placeholderInsertError } = await dbClient
+    .from("messages")
+    .insert({
+      user_id: user.id,
+      conversation_id: conversationId,
+      role: "assistant",
+      content: "",
+      type: "text",
+      file_url: null,
+      attachments: null,
+    })
+    .select("id")
+    .single();
+
+  if (placeholderInsertError || !placeholderMessage?.id) {
+    return NextResponse.json(
+      { error: "Failed to create assistant placeholder message." },
+      { status: 500 }
+    );
+  }
+
+  const placeholderId = placeholderMessage.id as string;
+
+  const markAssistantError = async () => {
+    await dbClient
+      .from("messages")
+      .update({ content: "[ERROR] Failed to generate reply." })
+      .eq("id", placeholderId)
+      .eq("user_id", user.id)
+      .eq("conversation_id", conversationId)
+      .eq("role", "assistant");
+  };
+
+  try {
+    await cleanupOldMessages();
+  } catch {
+    await markAssistantError();
+    return NextResponse.json(
+      { error: "Failed to clean up old messages." },
+      { status: 500 }
+    );
+  }
+
+  const { data: historyRows, error: historyError } = await dbClient
+    .from("messages")
+    .select("role, content, created_at")
+    .eq("user_id", user.id)
+    .eq("conversation_id", conversationId)
+    .order("created_at", { ascending: false });
+
+  if (historyError) {
+    await markAssistantError();
+    return NextResponse.json(
+      { error: "Failed to load conversation history." },
+      { status: 500 }
+    );
+  }
+
+  const allMessagesDesc = ((historyRows as MessageRow[] | null) ?? [])
+    .filter(
+      (historyMessage) => {
+        if (
+          historyMessage.role !== "user" &&
+          historyMessage.role !== "assistant"
+        ) {
+          return false;
+        }
+
+        if (typeof historyMessage.content !== "string") {
+          return false;
+        }
+
+        const trimmedContent = historyMessage.content.trim();
+        return (
+          trimmedContent.length > 0 &&
+          !trimmedContent.startsWith("[ERROR]")
+        );
+      }
+    )
+    .map((historyMessage) => ({
+      role: historyMessage.role as "user" | "assistant",
+      content: historyMessage.content as string,
+    }));
+
+  const allMessagesAsc = [...allMessagesDesc].reverse();
+
+  const selectedMessagesDesc: Array<{ role: "user" | "assistant"; content: string }> =
+    [];
+  let totalContextChars = 0;
+
+  for (const historyMessage of allMessagesDesc) {
+    const contentLength = historyMessage.content.length;
+    if (
+      selectedMessagesDesc.length > 0 &&
+      totalContextChars + contentLength > CONTEXT_CHAR_LIMIT
+    ) {
+      break;
+    }
+
+    selectedMessagesDesc.push(historyMessage);
+    totalContextChars += contentLength;
+
+    if (totalContextChars >= CONTEXT_CHAR_LIMIT) {
+      break;
+    }
+  }
+
+  const recentMessagesAsc = selectedMessagesDesc.reverse();
+
+  const lastMessage = recentMessagesAsc[recentMessagesAsc.length - 1];
+  const hasNewUserMessage =
+    messageAttachments.length === 0 &&
+    lastMessage?.role === "user" &&
+    lastMessage.content === userMessageContent;
+
+  const currentUserInputMessage: OpenAiInputMessage =
+    messageAttachments.length > 0
+      ? {
+          role: "user",
+          content: [
+            ...(message.length > 0
+              ? [{ type: "input_text" as const, text: message }]
+              : []),
+            ...messageAttachments.map((attachment) => ({
+              type: "input_image" as const,
+              image_url: attachment.url,
+              detail: "auto" as const,
+            })),
+          ],
+        }
+      : {
+          role: "user",
+          content: userMessageContent,
+        };
+
+  const openAiInput: OpenAiInputMessage[] = [
+    {
+      role: "system" as const,
+      content: CHAT_SYSTEM_PROMPT,
+    },
+    ...recentMessagesAsc,
+    ...(hasNewUserMessage
+      ? []
+      : [currentUserInputMessage]),
+  ];
+
+  const openai = new OpenAI({
+    apiKey: openaiApiKey,
+  });
+  const encoder = new TextEncoder();
+
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        const pushEvent = (payload: Record<string, unknown>) => {
+          controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
+        };
+
+        const closeStream = () => {
+          try {
+            controller.close();
+          } catch {
+            // no-op
+          }
+        };
+
+        void (async () => {
+          try {
+            pushEvent({
+              type: "meta",
+              conversation_id: conversationId,
+              model: selectedModel,
+            });
+
+            const responseStream = await openai.responses.create(
+              {
+                model: selectedModel,
+                input: openAiInput,
+                stream: true,
+              },
+              { signal: request.signal }
+            );
+
+            let streamedReply = "";
+
+            for await (const event of responseStream) {
+              if (event.type !== "response.output_text.delta") {
+                continue;
+              }
+
+              if (!event.delta) {
+                continue;
+              }
+
+              streamedReply += event.delta;
+              pushEvent({ type: "delta", text: event.delta });
+            }
+
+            const reply = streamedReply.trim();
+
+            if (!reply) {
+              await markAssistantError();
+              pushEvent({ type: "error", error: "Model returned an empty response." });
+              pushEvent({ type: "done" });
+              closeStream();
+              return;
+            }
+
+            const { error: assistantMessageError } = await dbClient
+              .from("messages")
+              .update({ content: reply })
+              .eq("id", placeholderId)
+              .eq("user_id", user.id)
+              .eq("conversation_id", conversationId)
+              .eq("role", "assistant");
+
+            if (assistantMessageError) {
+              pushEvent({ type: "error", error: "Failed to store assistant message." });
+              pushEvent({ type: "done" });
+              closeStream();
+              return;
+            }
+
+            const titleSourceMessages: ConversationMessage[] = [
+              ...allMessagesAsc,
+              { role: "assistant", content: reply },
+            ];
+            const titleMessageCount = titleSourceMessages.length;
+            const titleUserMessageCount = titleSourceMessages.filter(
+              (conversationMessage) => conversationMessage.role === "user"
+            ).length;
+            const titleContextChars = titleSourceMessages.reduce(
+              (sum, conversationMessage) => sum + conversationMessage.content.length,
+              0
+            );
+            const topicSignature = buildTopicSignature(titleSourceMessages);
+            const cacheEntry = readTitleCache(conversationId);
+            const nowForTitle = Date.now();
+            const isDefaultConversationTitle = isGenericConversationTitle(conversationTitle);
+            const conversationAgeMs = (() => {
+              const parsed = getParsedDateMs(conversationCreatedAt);
+              return parsed ? Math.max(0, nowForTitle - parsed) : 0;
+            })();
+
+            const topicSimilarity = cacheEntry
+              ? computeJaccardSimilarity(cacheEntry.topicSignature, topicSignature)
+              : 0;
+            const topicShiftDetected = cacheEntry
+              ? topicSimilarity < TITLE_TOPIC_SHIFT_THRESHOLD
+              : false;
+            const messagesSinceCache = cacheEntry
+              ? titleMessageCount - cacheEntry.messageCount
+              : 0;
+            const recentlyAttempted =
+              cacheEntry &&
+              nowForTitle - cacheEntry.lastAttemptAt < TITLE_ATTEMPT_COOLDOWN_MS;
+
+            const shouldGenerateEarly =
+              isDefaultConversationTitle &&
+              titleMessageCount >= TITLE_EARLY_MIN_MESSAGES &&
+              titleMessageCount <= TITLE_EARLY_MAX_MESSAGES &&
+              topicSignature.length > 0;
+
+            const shouldGenerateFromTimeFallback =
+              isDefaultConversationTitle &&
+              titleMessageCount >= TITLE_TIME_FALLBACK_MIN_MESSAGES &&
+              conversationAgeMs >= TITLE_TIME_FALLBACK_AGE_MS &&
+              topicSignature.length > 0;
+
+            const shouldGenerateDeep =
+              isDefaultConversationTitle &&
+              titleMessageCount >= TITLE_DEEP_MIN_TOTAL_MESSAGES &&
+              titleUserMessageCount >= TITLE_DEEP_MIN_USER_MESSAGES &&
+              titleContextChars >= TITLE_DEEP_MIN_CONTEXT_CHARS &&
+              topicSignature.length > 0;
+
+            const shouldUpgradeProvisional =
+              cacheEntry?.mode === "early" &&
+              titleMessageCount >=
+                cacheEntry.messageCount + TITLE_PROVISIONAL_UPGRADE_MIN_MESSAGES &&
+              (topicShiftDetected || titleMessageCount >= TITLE_DEEP_MIN_TOTAL_MESSAGES);
+
+            const shouldRegenerateDeep =
+              !isDefaultConversationTitle &&
+              Boolean(cacheEntry) &&
+              messagesSinceCache >= TITLE_REGEN_MIN_MESSAGES_DELTA &&
+              topicShiftDetected;
+
+            let titleGenerationMode: TitleMode | null = null;
+
+            if (!recentlyAttempted) {
+              if (shouldGenerateDeep || shouldUpgradeProvisional || shouldRegenerateDeep) {
+                titleGenerationMode = "deep";
+              } else if (shouldGenerateEarly || shouldGenerateFromTimeFallback) {
+                titleGenerationMode = "early";
+              }
+            }
+
+            if (
+              !cacheEntry &&
+              !isDefaultConversationTitle &&
+              topicSignature.length > 0
+            ) {
+              titleCache.set(conversationId, {
+                title: conversationTitle,
+                messageCount: titleMessageCount,
+                topicSignature,
+                mode: "deep",
+                lastAttemptAt: nowForTitle,
+                updatedAt: nowForTitle,
+              });
+            }
+
+            if (titleGenerationMode) {
+              let generatedConversationTitle: string | null = null;
+              const attemptStartedAt = Date.now();
+
+              try {
+                const titleSummary = buildTitleSummaryInput(titleSourceMessages);
+                if (titleSummary) {
+                  const titleSystemPrompt =
+                    titleGenerationMode === "early"
+                      ? "Generate a concise provisional chat title from limited context. Output only one title of 3 to 7 words, no quotes."
+                      : "Generate a precise chat title from full conversation context. Output only one title of 3 to 7 words, no quotes.";
+
+                  const titleResponse = await openai.responses.create({
+                    model: selectedModel,
+                    input: [
+                      {
+                        role: "system",
+                        content: titleSystemPrompt,
+                      },
+                      {
+                        role: "user",
+                        content: `Create a concise title that reflects the main conversation topic. Avoid generic labels.\n\n${titleSummary}`,
+                      },
+                    ],
+                  });
+
+                  const sanitizedTitle = sanitizeConversationTitle(
+                    titleResponse.output_text?.trim() ?? ""
+                  );
+
+                  if (
+                    sanitizedTitle &&
+                    hasValidTitleWordCount(sanitizedTitle) &&
+                    !isGenericConversationTitle(sanitizedTitle)
+                  ) {
+                    generatedConversationTitle = sanitizedTitle;
+                  }
+                }
+              } catch (titleError) {
+                console.error("Conversation title generation error:", titleError);
+              }
+
+              if (!generatedConversationTitle && isDefaultConversationTitle) {
+                const fallbackTitle = buildFallbackTitleFromSignature(topicSignature);
+                if (fallbackTitle && hasValidTitleWordCount(fallbackTitle)) {
+                  generatedConversationTitle = fallbackTitle;
+                }
+              }
+
+              if (
+                generatedConversationTitle &&
+                generatedConversationTitle.toLowerCase() !==
+                  conversationTitle.toLowerCase()
+              ) {
+                const { error: updateConversationTitleError } = await dbClient
+                  .from("conversations")
+                  .update({ title: generatedConversationTitle })
+                  .eq("id", conversationId)
+                  .eq("user_id", user.id);
+
+                if (updateConversationTitleError) {
+                  console.error(
+                    "Conversation title update error:",
+                    updateConversationTitleError
+                  );
+                } else {
+                  conversationTitle = generatedConversationTitle;
+                }
+              }
+
+              titleCache.set(conversationId, {
+                title: generatedConversationTitle ?? conversationTitle,
+                messageCount: titleMessageCount,
+                topicSignature,
+                mode:
+                  generatedConversationTitle && titleGenerationMode === "deep"
+                    ? "deep"
+                    : titleGenerationMode,
+                lastAttemptAt: attemptStartedAt,
+                updatedAt: Date.now(),
+              });
+            }
+
+            const nextCredits = Math.max(userCredits - 1, 0);
+            const { error: decrementCreditsError } = await dbClient
+              .from("profiles")
+              .update({ credits: nextCredits })
+              .eq("id", user.id);
+
+            if (decrementCreditsError) {
+              pushEvent({ type: "error", error: "Failed to update credits." });
+              pushEvent({ type: "done" });
+              closeStream();
+              return;
+            }
+
+            pushEvent({
+              type: "done",
+              conversation_id: conversationId,
+              credits_remaining: nextCredits,
+              model: selectedModel,
+            });
+            closeStream();
+          } catch (error) {
+            console.error("OpenAI API error:", error);
+            await markAssistantError();
+            pushEvent({ type: "error", error: "Failed to generate response." });
+            pushEvent({ type: "done" });
+            closeStream();
+          }
+        })();
+      },
+    }),
+    {
+      headers: {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      },
+    }
+  );
+}
