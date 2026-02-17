@@ -1,6 +1,11 @@
 import OpenAI from "openai";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
+import {
+  canUserSendMessage,
+  ensureUserBootstrap,
+  FREE_TRIAL_MESSAGE_LIMIT,
+} from "@/lib/server/billing";
 
 export const runtime = "nodejs";
 
@@ -149,24 +154,6 @@ const TITLE_TRAILING_STOP_WORDS = new Set([
   "the",
   "to",
 ]);
-
-const getUserCredits = async (dbClient: SupabaseClient, userId: string) => {
-  const { data, error } = await dbClient
-    .from("profiles")
-    .select("credits")
-    .eq("id", userId)
-    .maybeSingle();
-
-  if (error) {
-    throw error;
-  }
-
-  if (!data || typeof data.credits !== "number") {
-    return 0;
-  }
-
-  return data.credits;
-};
 
 const sanitizeConversationTitle = (value: string) => {
   const withoutQuotes = value.replace(/["'`]/g, "");
@@ -459,7 +446,7 @@ export async function POST(request: Request) {
     messageAttachments = parsed.attachments;
   }
 
-  const selectedModel = parseSelectedModel(selectedModelInput);
+  let selectedModel = parseSelectedModel(selectedModelInput);
 
   if (attachments.length > MAX_ATTACHMENTS) {
     return NextResponse.json(
@@ -552,6 +539,43 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
 
+  try {
+    await ensureUserBootstrap(user.id, user.email ?? null);
+  } catch {
+    return NextResponse.json(
+      { error: "Failed to initialize user account." },
+      { status: 500 }
+    );
+  }
+
+  let accessDecision: Awaited<ReturnType<typeof canUserSendMessage>>;
+
+  try {
+    accessDecision = await canUserSendMessage(user.id);
+  } catch {
+    return NextResponse.json(
+      { error: "Failed to evaluate access permissions." },
+      { status: 500 }
+    );
+  }
+
+  if (!accessDecision.allowed) {
+    return NextResponse.json(
+      {
+        error: "Upgrade to continue using GPT-4.",
+        paywall: true,
+        trial_messages_limit: FREE_TRIAL_MESSAGE_LIMIT,
+        trial_messages_used: accessDecision.trialMessagesUsed,
+        trial_messages_remaining: accessDecision.trialMessagesRemaining,
+      },
+      { status: 402 }
+    );
+  }
+
+  if (accessDecision.enforcedModel) {
+    selectedModel = accessDecision.enforcedModel;
+  }
+
   const dbClient = createClient(supabaseUrl, supabaseAnonKey, {
     global: {
       headers: {
@@ -616,7 +640,6 @@ export async function POST(request: Request) {
   let conversationId: string;
   let conversationTitle: string;
   let conversationCreatedAt: string | null = null;
-  let userCredits: number;
 
   if (typeof conversationIdInput === "string") {
     const trimmedConversationIdInput = conversationIdInput.trim();
@@ -684,22 +707,6 @@ export async function POST(request: Request) {
     return NextResponse.json(
       { error: "Field `conversation_id` must be a string or null." },
       { status: 400 }
-    );
-  }
-
-  try {
-    userCredits = await getUserCredits(dbClient, user.id);
-  } catch {
-    return NextResponse.json(
-      { error: "Failed to load credits." },
-      { status: 500 }
-    );
-  }
-
-  if (userCredits <= 0) {
-    return NextResponse.json(
-      { error: "No credits left.", credits_remaining: 0 },
-      { status: 402 }
     );
   }
 
@@ -1125,23 +1132,18 @@ export async function POST(request: Request) {
               });
             }
 
-            const nextCredits = Math.max(userCredits - 1, 0);
-            const { error: decrementCreditsError } = await dbClient
-              .from("profiles")
-              .update({ credits: nextCredits })
-              .eq("id", user.id);
-
-            if (decrementCreditsError) {
-              pushEvent({ type: "error", error: "Failed to update credits." });
-              pushEvent({ type: "done" });
-              closeStream();
-              return;
-            }
+            const nextTrialMessagesRemaining =
+              accessDecision.reason === "trial"
+                ? Math.max(accessDecision.trialMessagesRemaining - 1, 0)
+                : null;
 
             pushEvent({
               type: "done",
               conversation_id: conversationId,
-              credits_remaining: nextCredits,
+              credits_remaining:
+                typeof nextTrialMessagesRemaining === "number"
+                  ? nextTrialMessagesRemaining
+                  : undefined,
               model: selectedModel,
             });
             closeStream();

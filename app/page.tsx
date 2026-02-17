@@ -67,11 +67,11 @@ export default function Home() {
             ECHO4 AI Workspace
           </p>
           <h1 className="relative mt-4 max-w-3xl text-4xl font-semibold leading-tight sm:text-5xl lg:text-6xl">
-            Your AI conversations, powered by GPT-4o
+            Access the GPT-4 experience
           </h1>
           <p className="relative mt-5 max-w-2xl text-base text-[#d8efe0]">
-            Build with confidence using context-aware chat, organized conversation memory,
-            and a premium interface designed for fast execution.
+            Start free, then upgrade for full-speed, full-context AI conversations built for
+            serious daily work.
           </p>
           <p className="relative mt-6 text-sm opacity-80">
             Trusted by thousands of users &bull; Secure &bull; Context-aware sessions
@@ -82,13 +82,13 @@ export default function Home() {
               href="/signup"
               className="rounded-xl border border-[#94f2c0] bg-[#1f382b] px-6 py-3 text-base font-semibold text-[#f8f3e7] transition hover:bg-[#162a20]"
             >
-              Get Started
+              Start Free
             </Link>
             <Link
-              href="/login"
+              href="/pricing"
               className="rounded-xl border border-[#9fc8ae] bg-transparent px-6 py-3 text-base font-semibold text-[#e7f8ef] transition hover:bg-[#173126]/45"
             >
-              Login
+              View Plans
             </Link>
           </div>
         </article>

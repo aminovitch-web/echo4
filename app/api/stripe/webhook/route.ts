@@ -1,0 +1,430 @@
+import { NextResponse } from "next/server";
+import type Stripe from "stripe";
+import { applyPlanMonthlyCredits } from "@/lib/server/billing";
+import { sendSubscriptionReceiptEmail } from "@/lib/server/billing-email";
+import { getSupabaseAdminClient } from "@/lib/server/supabase";
+import { getStripeClient, getStripeWebhookSecret } from "@/lib/server/stripe";
+
+export const runtime = "nodejs";
+
+type UpsertSubscriptionInput = {
+  userId: string;
+  planId: string;
+  status: string;
+  stripeCustomerId: string | null;
+  stripeSubscriptionId: string;
+  currentPeriodStart: string | null;
+  currentPeriodEnd: string | null;
+};
+
+type PlanDetails = {
+  id: string;
+  displayName: string | null;
+  priceCents: number | null;
+  currency: string | null;
+};
+
+const toIsoFromUnix = (value: number | null | undefined) => {
+  if (typeof value !== "number" || Number.isNaN(value)) {
+    return null;
+  }
+
+  return new Date(value * 1000).toISOString();
+};
+
+const getStringValue = (value: unknown) =>
+  typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+
+const getStripeObjectId = (value: unknown) => {
+  const direct = getStringValue(value);
+  if (direct) {
+    return direct;
+  }
+
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const nestedId = "id" in value ? (value as { id?: unknown }).id : null;
+  return getStringValue(nestedId);
+};
+
+const getPriceIdFromSubscription = (subscription: Stripe.Subscription) => {
+  const firstItem = subscription.items.data[0];
+  const priceId = firstItem?.price?.id;
+  return typeof priceId === "string" ? priceId : null;
+};
+
+const getSubscriptionPeriod = (subscription: Stripe.Subscription) => {
+  const firstItem = subscription.items.data[0];
+  return {
+    currentPeriodStart: toIsoFromUnix(firstItem?.current_period_start),
+    currentPeriodEnd: toIsoFromUnix(firstItem?.current_period_end),
+  };
+};
+
+const getInvoiceSubscriptionId = (invoice: Stripe.Invoice) => {
+  const fromParent = getStripeObjectId(
+    invoice.parent?.subscription_details?.subscription
+  );
+
+  if (fromParent) {
+    return fromParent;
+  }
+
+  return getStripeObjectId((invoice as { subscription?: unknown }).subscription);
+};
+
+const getPlanIdByStripePriceId = async (stripePriceId: string) => {
+  const adminClient = getSupabaseAdminClient();
+
+  const { data, error } = await adminClient
+    .from("subscription_plans")
+    .select("id")
+    .eq("stripe_price_id", stripePriceId)
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  return data && typeof data.id === "string" ? data.id : null;
+};
+
+const getPlanDetailsById = async (planId: string): Promise<PlanDetails | null> => {
+  const adminClient = getSupabaseAdminClient();
+
+  const { data, error } = await adminClient
+    .from("subscription_plans")
+    .select("id, display_name, price_cents, currency")
+    .eq("id", planId)
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  if (!data || typeof data.id !== "string") {
+    return null;
+  }
+
+  return {
+    id: data.id,
+    displayName: typeof data.display_name === "string" ? data.display_name : null,
+    priceCents: typeof data.price_cents === "number" ? data.price_cents : null,
+    currency: typeof data.currency === "string" ? data.currency : null,
+  };
+};
+
+const getUserEmailById = async (userId: string) => {
+  const adminClient = getSupabaseAdminClient();
+  const { data, error } = await adminClient.auth.admin.getUserById(userId);
+
+  if (error) {
+    throw error;
+  }
+
+  return typeof data.user?.email === "string" ? data.user.email : null;
+};
+
+const getManageSubscriptionUrl = () => {
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000").replace(
+    /\/$/,
+    ""
+  );
+  return `${appUrl}/settings`;
+};
+
+const getUserAndPlanByStripeSubscriptionId = async (stripeSubscriptionId: string) => {
+  const adminClient = getSupabaseAdminClient();
+
+  const { data, error } = await adminClient
+    .from("user_subscriptions")
+    .select("user_id, plan_id")
+    .eq("stripe_subscription_id", stripeSubscriptionId)
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  if (!data) {
+    return { userId: null, planId: null };
+  }
+
+  return {
+    userId: typeof data.user_id === "string" ? data.user_id : null,
+    planId: typeof data.plan_id === "string" ? data.plan_id : null,
+  };
+};
+
+const upsertUserSubscription = async ({
+  userId,
+  planId,
+  status,
+  stripeCustomerId,
+  stripeSubscriptionId,
+  currentPeriodStart,
+  currentPeriodEnd,
+}: UpsertSubscriptionInput) => {
+  const adminClient = getSupabaseAdminClient();
+  const payload = {
+    user_id: userId,
+    plan_id: planId,
+    status,
+    stripe_customer_id: stripeCustomerId,
+    stripe_subscription_id: stripeSubscriptionId,
+    current_period_start: currentPeriodStart,
+    current_period_end: currentPeriodEnd,
+  };
+
+  const { data: updatedRows, error: updateError } = await adminClient
+    .from("user_subscriptions")
+    .update(payload)
+    .eq("user_id", userId)
+    .select("user_id")
+    .limit(1);
+
+  if (updateError) {
+    throw updateError;
+  }
+
+  if (Array.isArray(updatedRows) && updatedRows.length > 0) {
+    return;
+  }
+
+  const { error: insertError } = await adminClient
+    .from("user_subscriptions")
+    .insert(payload);
+
+  if (insertError) {
+    throw insertError;
+  }
+};
+
+const updateSubscriptionToCanceled = async (
+  stripeSubscriptionId: string,
+  currentPeriodEnd: string | null
+) => {
+  const adminClient = getSupabaseAdminClient();
+
+  const { error } = await adminClient
+    .from("user_subscriptions")
+    .update({
+      status: "canceled",
+      current_period_end: currentPeriodEnd,
+    })
+    .eq("stripe_subscription_id", stripeSubscriptionId);
+
+  if (error) {
+    throw error;
+  }
+};
+
+const handleCheckoutCompleted = async (session: Stripe.Checkout.Session) => {
+  const stripeSubscriptionId = getStripeObjectId(session.subscription);
+  if (!stripeSubscriptionId) {
+    return;
+  }
+
+  const stripe = getStripeClient();
+  const subscription = await stripe.subscriptions.retrieve(stripeSubscriptionId);
+  const period = getSubscriptionPeriod(subscription);
+
+  const metadataUserId = getStringValue(session.metadata?.user_id);
+  const metadataPlanId = getStringValue(session.metadata?.plan_id);
+
+  let userId = metadataUserId;
+  let planId = metadataPlanId;
+
+  if (!userId || !planId) {
+    const existing = await getUserAndPlanByStripeSubscriptionId(stripeSubscriptionId);
+    userId = userId ?? existing.userId;
+    planId = planId ?? existing.planId;
+  }
+
+  if (!planId) {
+    const priceId = getPriceIdFromSubscription(subscription);
+    if (priceId) {
+      planId = await getPlanIdByStripePriceId(priceId);
+    }
+  }
+
+  if (!userId || !planId) {
+    throw new Error("Missing user_id or plan_id in checkout.session.completed.");
+  }
+
+  await upsertUserSubscription({
+    userId,
+    planId,
+    status: subscription.status,
+    stripeCustomerId: getStripeObjectId(subscription.customer),
+    stripeSubscriptionId,
+    currentPeriodStart: period.currentPeriodStart,
+    currentPeriodEnd: period.currentPeriodEnd,
+  });
+
+  await applyPlanMonthlyCredits(userId, planId);
+
+  const planDetails = await getPlanDetailsById(planId);
+  const recipientEmail =
+    getStringValue(session.customer_details?.email) ??
+    getStringValue(session.customer_email) ??
+    (await getUserEmailById(userId));
+
+  try {
+    await sendSubscriptionReceiptEmail({
+      toEmail: recipientEmail ?? "",
+      planName: planDetails?.displayName ?? planId,
+      amountCents:
+        typeof session.amount_total === "number"
+          ? session.amount_total
+          : planDetails?.priceCents ?? null,
+      currency:
+        typeof session.currency === "string"
+          ? session.currency
+          : planDetails?.currency ?? null,
+      periodStart: period.currentPeriodStart,
+      renewalDate: period.currentPeriodEnd,
+      manageUrl: getManageSubscriptionUrl(),
+    });
+  } catch (emailError) {
+    console.error("Failed to send subscription receipt email", emailError);
+  }
+};
+
+const handleInvoicePaid = async (invoice: Stripe.Invoice) => {
+  const stripeSubscriptionId = getInvoiceSubscriptionId(invoice);
+  if (!stripeSubscriptionId) {
+    return;
+  }
+
+  const stripe = getStripeClient();
+  const subscription = await stripe.subscriptions.retrieve(stripeSubscriptionId);
+  const period = getSubscriptionPeriod(subscription);
+
+  let userId = getStringValue(subscription.metadata?.user_id);
+  let planId = getStringValue(subscription.metadata?.plan_id);
+
+  if (!planId) {
+    const priceId = getPriceIdFromSubscription(subscription);
+    if (priceId) {
+      planId = await getPlanIdByStripePriceId(priceId);
+    }
+  }
+
+  if (!userId || !planId) {
+    const existing = await getUserAndPlanByStripeSubscriptionId(stripeSubscriptionId);
+    userId = userId ?? existing.userId;
+    planId = planId ?? existing.planId;
+  }
+
+  if (!userId || !planId) {
+    throw new Error("Missing user_id or plan_id in invoice.paid.");
+  }
+
+  await upsertUserSubscription({
+    userId,
+    planId,
+    status: subscription.status,
+    stripeCustomerId: getStripeObjectId(subscription.customer),
+    stripeSubscriptionId,
+    currentPeriodStart: period.currentPeriodStart,
+    currentPeriodEnd: period.currentPeriodEnd,
+  });
+
+  await applyPlanMonthlyCredits(userId, planId);
+};
+
+const handleSubscriptionUpdated = async (subscription: Stripe.Subscription) => {
+  const period = getSubscriptionPeriod(subscription);
+
+  let userId = getStringValue(subscription.metadata?.user_id);
+  let planId = getStringValue(subscription.metadata?.plan_id);
+
+  if (!planId) {
+    const priceId = getPriceIdFromSubscription(subscription);
+    if (priceId) {
+      planId = await getPlanIdByStripePriceId(priceId);
+    }
+  }
+
+  if (!userId || !planId) {
+    const existing = await getUserAndPlanByStripeSubscriptionId(subscription.id);
+    userId = userId ?? existing.userId;
+    planId = planId ?? existing.planId;
+  }
+
+  if (!userId || !planId) {
+    throw new Error("Missing user_id or plan_id in customer.subscription.updated.");
+  }
+
+  await upsertUserSubscription({
+    userId,
+    planId,
+    status: subscription.status,
+    stripeCustomerId: getStripeObjectId(subscription.customer),
+    stripeSubscriptionId: subscription.id,
+    currentPeriodStart: period.currentPeriodStart,
+    currentPeriodEnd: period.currentPeriodEnd,
+  });
+};
+
+const handleSubscriptionDeleted = async (subscription: Stripe.Subscription) => {
+  const period = getSubscriptionPeriod(subscription);
+  const currentPeriodEnd = period.currentPeriodEnd;
+  await updateSubscriptionToCanceled(subscription.id, currentPeriodEnd);
+};
+
+export async function POST(request: Request) {
+  try {
+    const stripeSignature = request.headers.get("stripe-signature");
+    const webhookSecret = getStripeWebhookSecret();
+
+    if (!stripeSignature || !webhookSecret) {
+      return NextResponse.json(
+        { error: "Missing Stripe webhook configuration." },
+        { status: 400 }
+      );
+    }
+
+    const rawBody = await request.text();
+    const stripe = getStripeClient();
+
+    let event: Stripe.Event;
+
+    try {
+      event = stripe.webhooks.constructEvent(rawBody, stripeSignature, webhookSecret);
+    } catch (signatureError) {
+      const message =
+        signatureError instanceof Error ? signatureError.message : "Invalid webhook signature.";
+      return NextResponse.json({ error: message }, { status: 400 });
+    }
+
+    switch (event.type) {
+      case "checkout.session.completed": {
+        await handleCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
+        break;
+      }
+      case "invoice.paid": {
+        await handleInvoicePaid(event.data.object as Stripe.Invoice);
+        break;
+      }
+      case "customer.subscription.updated": {
+        await handleSubscriptionUpdated(event.data.object as Stripe.Subscription);
+        break;
+      }
+      case "customer.subscription.deleted": {
+        await handleSubscriptionDeleted(event.data.object as Stripe.Subscription);
+        break;
+      }
+      default:
+        break;
+    }
+
+    return NextResponse.json({ received: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Webhook handling failed.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

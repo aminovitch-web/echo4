@@ -14,6 +14,18 @@ export default function SignupPage() {
   const [successMessage, setSuccessMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
+  const resolveRedirectUrl = () => {
+    if (typeof window !== "undefined") {
+      return `${window.location.origin}/chat`;
+    }
+
+    if (process.env.NEXT_PUBLIC_APP_URL) {
+      return `${process.env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "")}/chat`;
+    }
+
+    return undefined;
+  };
+
   useEffect(() => {
     let isMounted = true;
 
@@ -59,7 +71,13 @@ export default function SignupPage() {
     setSuccessMessage("");
     setErrorMessage("");
 
-    const { data, error } = await supabase.auth.signUp({ email, password });
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        emailRedirectTo: resolveRedirectUrl(),
+      },
+    });
 
     if (error) {
       setErrorMessage(error.message);
@@ -73,17 +91,34 @@ export default function SignupPage() {
       return;
     }
 
-
     if (data.session) {
-      router.replace("/chat");
-      return;
-    } else {
-      setSuccessMessage(
-        "Signup successful. Check your email to confirm your account."
-      );
+      await supabase.auth.signOut();
     }
 
+    setSuccessMessage(
+      "Signup successful. Check your email to verify your account, then continue to the app."
+    );
+
     setLoading(false);
+  };
+
+  const handleGoogleSignup = async () => {
+    setLoading(true);
+    setSuccessMessage("");
+    setErrorMessage("");
+
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: resolveRedirectUrl(),
+      },
+    });
+
+    if (error) {
+      setErrorMessage(error.message);
+      setLoading(false);
+      return;
+    }
   };
 
   if (checkingSession) {
@@ -184,6 +219,17 @@ export default function SignupPage() {
               className="btn-primary w-full rounded-xl px-4 py-3 text-base font-medium transition disabled:cursor-not-allowed disabled:opacity-70"
             >
               {loading ? "Creating account..." : "Sign up"}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                void handleGoogleSignup();
+              }}
+              disabled={loading}
+              className="btn-secondary w-full rounded-xl px-4 py-3 text-base font-medium transition disabled:cursor-not-allowed disabled:opacity-70"
+            >
+              Continue with Google
             </button>
           </form>
 

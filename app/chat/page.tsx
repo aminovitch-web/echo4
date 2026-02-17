@@ -4,6 +4,7 @@ import {
   ChangeEvent,
   DragEvent,
   FormEvent,
+  KeyboardEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -11,10 +12,11 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+
+export const dynamic = "force-dynamic";
 
 type ChatMessage = {
   id: string;
@@ -22,6 +24,7 @@ type ChatMessage = {
   content: string | null;
   type: "text" | "image" | "audio";
   file_url: string | null;
+  created_at?: string | null;
   metadata?: Record<string, unknown> | null;
   attachments?: MessageAttachment[] | null;
   status?: "loading" | "done";
@@ -49,17 +52,21 @@ type Project = {
 
 type ProfileRow = {
   credits: number | null;
-  context_memory: boolean | null;
-  auto_title_generation: boolean | null;
+  default_language: string | null;
 };
 
 type SubscriptionPlanRow = {
   display_name: string | null;
+  monthly_credits: number | null;
+  price_cents: number | null;
+  currency: string | null;
 };
 
 type SubscriptionRow = {
   plan_id: string | null;
   status: string | null;
+  current_period_start: string | null;
+  current_period_end: string | null;
   subscription_plans: SubscriptionPlanRow | SubscriptionPlanRow[] | null;
 };
 
@@ -70,6 +77,8 @@ type ChatModelOption = {
   label: string;
   badgeLabel: string;
 };
+
+type ChatTheme = "dark" | "light";
 
 type VoiceInputState = "idle" | "recording" | "processing";
 
@@ -94,6 +103,41 @@ type ChatStreamEvent =
       type: "error";
       error?: string;
     };
+
+type ChatAccessResponse = {
+  allowed?: boolean;
+  reason?: string;
+  trial_messages_limit?: number;
+  trial_messages_used?: number;
+  trial_messages_remaining?: number;
+  active_plan?: {
+    id?: string;
+    display_name?: string | null;
+    status?: string | null;
+    current_period_start?: string | null;
+    current_period_end?: string | null;
+    monthly_credits?: number | null;
+    price_cents?: number | null;
+    currency?: string | null;
+  } | null;
+  paywall?: boolean;
+  error?: string;
+};
+
+type StripeSubscriptionStateResponse = {
+  subscription?: {
+    stripe_subscription_id?: string | null;
+    status?: string | null;
+    cancel_at_period_end?: boolean;
+    current_period_start?: string | null;
+    current_period_end?: string | null;
+  } | null;
+  error?: string;
+};
+
+type PendingQueryAction = {
+  checkoutSuccess: boolean;
+};
 
 type DeleteConversationModalProps = {
   conversation: Conversation | null;
@@ -355,8 +399,8 @@ type ModelBadgeProps = {
 
 function ModelBadge({ label }: ModelBadgeProps) {
   return (
-    <span className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium text-[var(--muted)]">
-      <span className="h-2 w-2 rounded-full bg-emerald-500" />
+    <span className="inline-flex items-center gap-2 rounded-full border border-emerald-300/35 bg-slate-900/90 px-2.5 py-1 text-xs font-medium text-emerald-100">
+      <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.7)]" />
       {label}
     </span>
   );
@@ -381,15 +425,50 @@ function AssistantLoader() {
   );
 }
 
-function UserPanelIcon() {
+function ChatIcon() {
   return (
-    <svg
-      viewBox="0 0 20 20"
-      aria-hidden="true"
-      className="h-4 w-4"
-      fill="currentColor"
-    >
-      <path d="M10 2.5a4 4 0 1 1 0 8 4 4 0 0 1 0-8ZM3 16a5.5 5.5 0 0 1 11 0 1 1 0 1 1-2 0 3.5 3.5 0 1 0-7 0 1 1 0 1 1-2 0Zm13.2-9.2a1 1 0 0 1 1.4 0l.8.8.8-.8a1 1 0 1 1 1.4 1.4l-.8.8.8.8a1 1 0 1 1-1.4 1.4l-.8-.8-.8.8a1 1 0 1 1-1.4-1.4l.8-.8-.8-.8a1 1 0 0 1 0-1.4Z" />
+    <svg viewBox="0 0 20 20" aria-hidden="true" className="h-4 w-4" fill="none">
+      <path
+        d="M4 4.5h8.5a3 3 0 0 1 3 3V9a3 3 0 0 1-3 3H8.8L5 15.8V12A3 3 0 0 1 4 9.8V4.5Z"
+        stroke="currentColor"
+        strokeLinejoin="round"
+        strokeWidth="1.5"
+      />
+      <path d="M8 7h4.5M8 9.5h3.2" stroke="currentColor" strokeLinecap="round" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
+function SidebarToggleIcon({ collapsed }: { collapsed: boolean }) {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true" className="h-4 w-4" fill="none">
+      <rect
+        x="3"
+        y="4"
+        width="14"
+        height="12"
+        rx="3"
+        stroke="currentColor"
+        strokeWidth="1.3"
+      />
+      <rect
+        x="4.7"
+        y="5.7"
+        width="4.3"
+        height="8.6"
+        rx="1.3"
+        fill="currentColor"
+        opacity={collapsed ? 0.35 : 0.85}
+      />
+      <rect
+        x="11"
+        y="5.7"
+        width="4.3"
+        height="8.6"
+        rx="1.3"
+        fill="currentColor"
+        opacity={collapsed ? 0.85 : 0.35}
+      />
     </svg>
   );
 }
@@ -403,6 +482,20 @@ function MicIcon() {
       fill="currentColor"
     >
       <path d="M10 2.5a3 3 0 0 0-3 3V10a3 3 0 1 0 6 0V5.5a3 3 0 0 0-3-3Zm-5 7.3a1 1 0 0 1 2 0 3 3 0 1 0 6 0 1 1 0 1 1 2 0A5 5 0 0 1 11 14.7V17a1 1 0 1 1-2 0v-2.3A5 5 0 0 1 5 9.8Z" />
+    </svg>
+  );
+}
+
+function MoonIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true" className="h-4 w-4" fill="none">
+      <path
+        d="M13.9 13.5a6 6 0 1 1-4.1-10.9 5 5 0 1 0 4.1 10.9Z"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.5"
+      />
     </svg>
   );
 }
@@ -695,6 +788,7 @@ const CHAT_MODEL_OPTIONS: ChatModelOption[] = [
 ];
 const DEFAULT_CHAT_MODEL: ChatModelId = "gpt-4o-mini";
 const CHAT_MODEL_STORAGE_KEY = "echo4.chat.selected_model";
+const CHAT_THEME_STORAGE_KEY = "echo4.chat.theme";
 const CHAT_MODEL_ID_SET = new Set<ChatModelId>(
   CHAT_MODEL_OPTIONS.map((option) => option.id)
 );
@@ -711,6 +805,8 @@ const IMAGE_ATTACHMENT_MIME_TYPES = new Set([
   "image/webp",
 ]);
 const IMAGE_FILE_INPUT_ACCEPT = "image/png,image/jpeg,image/webp";
+const LANGUAGE_OPTIONS = ["English", "French", "Spanish", "German", "Arabic"];
+const ACTIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "past_due"]);
 
 const parseTimestamp = (value: string | null | undefined) => {
   if (!value) {
@@ -820,6 +916,37 @@ const formatRecordingTimer = (seconds: number) => {
     .padStart(2, "0")}`;
 };
 
+const formatMessageTimestamp = (value: string | null | undefined) => {
+  if (!value) {
+    return "";
+  }
+
+  const parsedDate = new Date(value);
+  if (Number.isNaN(parsedDate.getTime())) {
+    return "";
+  }
+
+  return parsedDate.toLocaleString();
+};
+
+const formatPlanPrice = (
+  priceCents: number | null | undefined,
+  currency: string | null | undefined
+) => {
+  if (typeof priceCents !== "number" || Number.isNaN(priceCents)) {
+    return "-";
+  }
+
+  const normalizedCurrency = (currency || "eur").toLowerCase();
+  const amount = (priceCents / 100).toFixed(2);
+
+  if (normalizedCurrency === "eur") {
+    return `EUR ${amount}`;
+  }
+
+  return `${normalizedCurrency.toUpperCase()} ${amount}`;
+};
+
 const sanitizeFileName = (name: string) =>
   name.replace(/[^a-zA-Z0-9.\-_]/g, "-").replace(/-+/g, "-");
 
@@ -864,26 +991,57 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(false);
   const [creatingConversation, setCreatingConversation] = useState(false);
   const [selectedModel, setSelectedModel] = useState<ChatModelId>(DEFAULT_CHAT_MODEL);
+  const [chatTheme, setChatTheme] = useState<ChatTheme>("dark");
   const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
   const [modelSelectorAnchorRect, setModelSelectorAnchorRect] = useState<DOMRect | null>(
     null
   );
+  const [isAccountDropdownOpen, setIsAccountDropdownOpen] = useState(false);
+  const [accountDropdownAnchorRect, setAccountDropdownAnchorRect] =
+    useState<DOMRect | null>(null);
+  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [isManageAccountModalOpen, setIsManageAccountModalOpen] = useState(false);
   const [credits, setCredits] = useState<number | null>(null);
   const [subscriptionName, setSubscriptionName] = useState<string | null>(null);
   const [subscriptionStatus, setSubscriptionStatus] = useState<string | null>(null);
-  const [contextMemoryEnabled, setContextMemoryEnabled] = useState<boolean | null>(
+  const [cancelAtPeriodEnd, setCancelAtPeriodEnd] = useState(false);
+  const [subscriptionPriceCents, setSubscriptionPriceCents] = useState<number | null>(null);
+  const [subscriptionCurrency, setSubscriptionCurrency] = useState<string | null>(null);
+  const [subscriptionPeriodStart, setSubscriptionPeriodStart] = useState<string | null>(null);
+  const [subscriptionRenewalDate, setSubscriptionRenewalDate] = useState<string | null>(
     null
   );
-  const [autoTitleEnabled, setAutoTitleEnabled] = useState<boolean | null>(null);
+  const [isCheckoutSuccessModalOpen, setIsCheckoutSuccessModalOpen] = useState(false);
+  const [pendingQueryAction, setPendingQueryAction] = useState<PendingQueryAction | null>(
+    null
+  );
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [userDisplayName, setUserDisplayName] = useState<string | null>(null);
+  const [defaultLanguage, setDefaultLanguage] = useState("English");
+  const [manageName, setManageName] = useState("");
+  const [manageEmail, setManageEmail] = useState("");
+  const [managePassword, setManagePassword] = useState("");
+  const [updatingLanguage, setUpdatingLanguage] = useState(false);
+  const [savingManageName, setSavingManageName] = useState(false);
+  const [savingManageEmail, setSavingManageEmail] = useState(false);
+  const [savingManagePassword, setSavingManagePassword] = useState(false);
+  const [cancelingSubscription, setCancelingSubscription] = useState(false);
+  const [settingsStatusMessage, setSettingsStatusMessage] = useState("");
+  const [manageStatusMessage, setManageStatusMessage] = useState("");
+  const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState("");
+  const [hasChatAccess, setHasChatAccess] = useState(true);
+  const [isUpgradeOverlayOpen, setIsUpgradeOverlayOpen] = useState(false);
+  const [trialMessagesUsed, setTrialMessagesUsed] = useState<number | null>(null);
+  const [trialMessagesRemaining, setTrialMessagesRemaining] = useState<number | null>(
+    null
+  );
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(
     null
   );
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);
-  const [isSidebarHoverExpanded, setIsSidebarHoverExpanded] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  const [isUserPanelOpen, setIsUserPanelOpen] = useState(false);
   const [openActionsConversationId, setOpenActionsConversationId] = useState<
     string | null
   >(null);
@@ -932,6 +1090,7 @@ export default function ChatPage() {
     null
   );
   const [deletingConversation, setDeletingConversation] = useState(false);
+  const creatingConversationRef = useRef(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const recordedChunksRef = useRef<BlobPart[]>([]);
@@ -940,19 +1099,41 @@ export default function ChatPage() {
   const dragDepthRef = useRef(0);
   const pendingImageAttachmentsRef = useRef<PendingImageAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const skipInitialLoadConversationIdRef = useRef<string | null>(null);
   const modelSelectorButtonRef = useRef<HTMLButtonElement | null>(null);
   const modelSelectorMenuRef = useRef<HTMLDivElement | null>(null);
+  const accountDropdownButtonRef = useRef<HTMLButtonElement | null>(null);
+  const accountDropdownMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const currentConversationTitle = useMemo(() => {
-    const conversation = conversations.find((item) => item.id === currentConversationId);
-    return conversation?.title ?? "New chat";
-  }, [conversations, currentConversationId]);
   const selectedModelOption = useMemo(
     () => getChatModelOption(selectedModel),
     [selectedModel]
   );
+  const accountDisplayName = useMemo(() => {
+    if (userDisplayName && userDisplayName.trim().length > 0) {
+      return userDisplayName.trim();
+    }
+    if (userEmail && userEmail.includes("@")) {
+      const emailLocalPart = userEmail.split("@")[0];
+      if (emailLocalPart.trim().length > 0) {
+        return emailLocalPart.trim();
+      }
+    }
+    return "Account";
+  }, [userDisplayName, userEmail]);
+  const profileBubbleLabel = useMemo(
+    () => accountDisplayName.charAt(0).toUpperCase() || "A",
+    [accountDisplayName]
+  );
+  const hasActiveSubscription = useMemo(() => {
+    if (!subscriptionStatus) {
+      return false;
+    }
+
+    return ACTIVE_SUBSCRIPTION_STATUSES.has(subscriptionStatus.toLowerCase());
+  }, [subscriptionStatus]);
   const modelSelectorMenuPosition = useMemo(() => {
     if (!isModelSelectorOpen || !modelSelectorAnchorRect || typeof window === "undefined") {
       return null;
@@ -972,7 +1153,26 @@ export default function ChatPage() {
 
     return { top, left };
   }, [isModelSelectorOpen, modelSelectorAnchorRect]);
-  const sidebarExpanded = !isSidebarCollapsed || isSidebarHoverExpanded;
+  const accountDropdownMenuPosition = useMemo(() => {
+    if (!isAccountDropdownOpen || !accountDropdownAnchorRect || typeof window === "undefined") {
+      return null;
+    }
+
+    const MENU_WIDTH = 240;
+    const MENU_HEIGHT = 170;
+    const VIEWPORT_PADDING = 8;
+    let left = accountDropdownAnchorRect.right - MENU_WIDTH;
+    left = Math.max(VIEWPORT_PADDING, left);
+    left = Math.min(left, window.innerWidth - MENU_WIDTH - VIEWPORT_PADDING);
+
+    let top = accountDropdownAnchorRect.bottom + 8;
+    if (top + MENU_HEIGHT > window.innerHeight - VIEWPORT_PADDING) {
+      top = Math.max(VIEWPORT_PADDING, accountDropdownAnchorRect.top - MENU_HEIGHT - 8);
+    }
+
+    return { top, left };
+  }, [accountDropdownAnchorRect, isAccountDropdownOpen]);
+  const sidebarExpanded = !isSidebarCollapsed;
 
   const conversationsByProjectId = useMemo(() => {
     const map = new Map<string, Conversation[]>();
@@ -1031,23 +1231,35 @@ export default function ChatPage() {
       setCredits(null);
       setSubscriptionName(null);
       setSubscriptionStatus(null);
-      setContextMemoryEnabled(null);
-      setAutoTitleEnabled(null);
+      setCancelAtPeriodEnd(false);
+      setSubscriptionPriceCents(null);
+      setSubscriptionCurrency(null);
+      setSubscriptionPeriodStart(null);
+      setSubscriptionRenewalDate(null);
       setUserEmail(null);
+      setUserDisplayName(null);
+      setDefaultLanguage("English");
       return;
     }
 
     setUserEmail(session.user.email ?? null);
+    setUserDisplayName(
+      typeof session.user.user_metadata?.full_name === "string"
+        ? session.user.user_metadata.full_name
+        : null
+    );
 
     const [profileResult, subscriptionResult] = await Promise.all([
       supabase
         .from("profiles")
-        .select("credits, context_memory, auto_title_generation")
+        .select("credits, default_language")
         .eq("id", session.user.id)
         .maybeSingle(),
       supabase
         .from("user_subscriptions")
-        .select("plan_id, status, subscription_plans(display_name)")
+        .select(
+          "plan_id, status, current_period_start, current_period_end, subscription_plans(display_name, monthly_credits, price_cents, currency)"
+        )
         .eq("user_id", session.user.id)
         .in("status", ["trialing", "active", "past_due"])
         .order("current_period_end", { ascending: false })
@@ -1060,13 +1272,11 @@ export default function ChatPage() {
     } else {
       const profile = (profileResult.data as ProfileRow | null) ?? null;
       setCredits(typeof profile?.credits === "number" ? profile.credits : 0);
-      setContextMemoryEnabled(
-        typeof profile?.context_memory === "boolean" ? profile.context_memory : null
-      );
-      setAutoTitleEnabled(
-        typeof profile?.auto_title_generation === "boolean"
-          ? profile.auto_title_generation
-          : null
+      setDefaultLanguage(
+        typeof profile?.default_language === "string" &&
+          profile.default_language.trim().length > 0
+          ? profile.default_language
+          : "English"
       );
     }
 
@@ -1078,11 +1288,148 @@ export default function ChatPage() {
       if (!subscription) {
         setSubscriptionName(null);
         setSubscriptionStatus(null);
+        setCancelAtPeriodEnd(false);
+        setSubscriptionPriceCents(null);
+        setSubscriptionCurrency(null);
+        setSubscriptionPeriodStart(null);
+        setSubscriptionRenewalDate(null);
       } else {
         const plan = extractSubscriptionPlan(subscription.subscription_plans);
         setSubscriptionName(plan?.display_name ?? subscription.plan_id ?? null);
         setSubscriptionStatus(subscription.status ?? null);
+        setSubscriptionPriceCents(
+          typeof plan?.price_cents === "number" ? plan.price_cents : null
+        );
+        setSubscriptionCurrency(
+          typeof plan?.currency === "string" ? plan.currency : null
+        );
+        setSubscriptionPeriodStart(subscription.current_period_start ?? null);
+        setSubscriptionRenewalDate(subscription.current_period_end ?? null);
       }
+    }
+
+    if (!session.access_token) {
+      setCancelAtPeriodEnd(false);
+      return;
+    }
+
+    try {
+      const response = await fetch("/api/stripe/subscription", {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+
+      const payload = (await response.json()) as StripeSubscriptionStateResponse;
+
+      if (!response.ok) {
+        throw new Error(payload.error || "Failed to load Stripe subscription state.");
+      }
+
+      if (!payload.subscription) {
+        setCancelAtPeriodEnd(false);
+        return;
+      }
+
+      setCancelAtPeriodEnd(Boolean(payload.subscription.cancel_at_period_end));
+
+      if (typeof payload.subscription.status === "string") {
+        setSubscriptionStatus(payload.subscription.status);
+      }
+      if (typeof payload.subscription.current_period_start === "string") {
+        setSubscriptionPeriodStart(payload.subscription.current_period_start);
+      }
+      if (typeof payload.subscription.current_period_end === "string") {
+        setSubscriptionRenewalDate(payload.subscription.current_period_end);
+      }
+    } catch (subscriptionStateError) {
+      const messageText =
+        subscriptionStateError instanceof Error
+          ? subscriptionStateError.message
+          : "Failed to load Stripe subscription state.";
+      setError((current) => current || messageText);
+    }
+  }, []);
+
+  const loadChatAccess = useCallback(async () => {
+    const {
+      data: { session },
+      error: sessionError,
+    } = await supabase.auth.getSession();
+
+    if (sessionError) {
+      setError((current) => current || sessionError.message);
+      return;
+    }
+
+    if (!session?.access_token) {
+      setHasChatAccess(false);
+      setIsUpgradeOverlayOpen(true);
+      return;
+    }
+
+    try {
+      const response = await fetch("/api/chat/access", {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+
+      const payload = (await response.json()) as ChatAccessResponse;
+
+      if (!response.ok) {
+        throw new Error(payload.error || "Failed to load access state.");
+      }
+
+      const allowed = Boolean(payload.allowed);
+      setHasChatAccess(allowed);
+      setTrialMessagesUsed(
+        typeof payload.trial_messages_used === "number"
+          ? payload.trial_messages_used
+          : null
+      );
+      setTrialMessagesRemaining(
+        typeof payload.trial_messages_remaining === "number"
+          ? payload.trial_messages_remaining
+          : null
+      );
+      if (
+        payload.reason === "trial" &&
+        typeof payload.trial_messages_remaining === "number"
+      ) {
+        setCredits(payload.trial_messages_remaining);
+      }
+
+      if (payload.active_plan && typeof payload.active_plan === "object") {
+        if (typeof payload.active_plan.display_name === "string") {
+          setSubscriptionName(payload.active_plan.display_name);
+        }
+        if (typeof payload.active_plan.status === "string") {
+          setSubscriptionStatus(payload.active_plan.status);
+        }
+        if (typeof payload.active_plan.current_period_start === "string") {
+          setSubscriptionPeriodStart(payload.active_plan.current_period_start);
+        }
+        if (typeof payload.active_plan.current_period_end === "string") {
+          setSubscriptionRenewalDate(payload.active_plan.current_period_end);
+        }
+        if (typeof payload.active_plan.price_cents === "number") {
+          setSubscriptionPriceCents(payload.active_plan.price_cents);
+        }
+        if (typeof payload.active_plan.currency === "string") {
+          setSubscriptionCurrency(payload.active_plan.currency);
+        }
+      }
+
+      setIsUpgradeOverlayOpen(!allowed);
+    } catch (accessError) {
+      const messageText =
+        accessError instanceof Error
+          ? accessError.message
+          : "Failed to load access state.";
+      setError((current) => current || messageText);
     }
   }, []);
 
@@ -1211,6 +1558,8 @@ export default function ChatPage() {
             ? message.type
             : "text",
         file_url: typeof message.file_url === "string" ? message.file_url : null,
+        created_at:
+          typeof message.created_at === "string" ? message.created_at : null,
         metadata:
           typeof message.metadata === "object"
             ? (message.metadata as Record<string, unknown>)
@@ -1472,6 +1821,11 @@ export default function ChatPage() {
     if (storedModel && isChatModelId(storedModel)) {
       setSelectedModel(storedModel);
     }
+
+    const storedTheme = window.localStorage.getItem(CHAT_THEME_STORAGE_KEY);
+    if (storedTheme === "dark" || storedTheme === "light") {
+      setChatTheme(storedTheme);
+    }
   }, []);
 
   useEffect(() => {
@@ -1481,6 +1835,27 @@ export default function ChatPage() {
 
     window.localStorage.setItem(CHAT_MODEL_STORAGE_KEY, selectedModel);
   }, [selectedModel]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    window.localStorage.setItem(CHAT_THEME_STORAGE_KEY, chatTheme);
+  }, [chatTheme]);
+
+  useEffect(() => {
+    const composer = composerRef.current;
+    if (!composer) {
+      return;
+    }
+
+    const MAX_HEIGHT = 180;
+    composer.style.height = "0px";
+    const nextHeight = Math.min(composer.scrollHeight, MAX_HEIGHT);
+    composer.style.height = `${nextHeight}px`;
+    composer.style.overflowY = composer.scrollHeight > MAX_HEIGHT ? "auto" : "hidden";
+  }, [input]);
 
   const handleStartVoiceRecording = useCallback(async () => {
     if (voiceInputState !== "idle") {
@@ -1695,6 +2070,23 @@ export default function ChatPage() {
   }, [router]);
 
   useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    const queryParams = new URLSearchParams(window.location.search);
+    const checkoutSuccess = queryParams.get("checkout") === "success";
+
+    if (!checkoutSuccess) {
+      return;
+    }
+
+    setPendingQueryAction({
+      checkoutSuccess,
+    });
+  }, []);
+
+  useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
 
@@ -1814,8 +2206,11 @@ export default function ChatPage() {
       const clickedInsideModelSelector =
         (modelSelectorButtonRef.current?.contains(target) ?? false) ||
         (modelSelectorMenuRef.current?.contains(target) ?? false);
+      const clickedInsideAccountDropdown =
+        (accountDropdownButtonRef.current?.contains(target) ?? false) ||
+        (accountDropdownMenuRef.current?.contains(target) ?? false);
 
-      if (clickedInsideModelSelector) {
+      if (clickedInsideModelSelector || clickedInsideAccountDropdown) {
         return;
       }
 
@@ -1829,7 +2224,9 @@ export default function ChatPage() {
         target.closest("[data-project-menu]") ||
         target.closest("[data-project-menu-button]") ||
         target.closest("[data-model-selector-menu]") ||
-        target.closest("[data-model-selector-button]")
+        target.closest("[data-model-selector-button]") ||
+        target.closest("[data-account-dropdown-menu]") ||
+        target.closest("[data-account-dropdown-button]")
       ) {
         return;
       }
@@ -1840,6 +2237,8 @@ export default function ChatPage() {
       setProjectActionsAnchorRect(null);
       setIsModelSelectorOpen(false);
       setModelSelectorAnchorRect(null);
+      setIsAccountDropdownOpen(false);
+      setAccountDropdownAnchorRect(null);
     };
 
     document.addEventListener("mousedown", handleOutsideMenuClick);
@@ -1931,6 +2330,92 @@ export default function ChatPage() {
   }, [isModelSelectorOpen]);
 
   useEffect(() => {
+    if (!isAccountDropdownOpen) {
+      return;
+    }
+
+    const updateAnchor = () => {
+      const anchorButton = accountDropdownButtonRef.current;
+      if (!anchorButton) {
+        setIsAccountDropdownOpen(false);
+        setAccountDropdownAnchorRect(null);
+        return;
+      }
+
+      setAccountDropdownAnchorRect(anchorButton.getBoundingClientRect());
+    };
+
+    updateAnchor();
+    window.addEventListener("resize", updateAnchor);
+    window.addEventListener("scroll", updateAnchor, true);
+
+    return () => {
+      window.removeEventListener("resize", updateAnchor);
+      window.removeEventListener("scroll", updateAnchor, true);
+    };
+  }, [isAccountDropdownOpen]);
+
+  useEffect(() => {
+    if (
+      !isAccountDropdownOpen &&
+      !isSettingsModalOpen &&
+      !isManageAccountModalOpen &&
+      !isCheckoutSuccessModalOpen
+    ) {
+      return;
+    }
+
+    const handleEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+
+      if (isManageAccountModalOpen) {
+        if (
+          savingManageName ||
+          savingManageEmail ||
+          savingManagePassword ||
+          cancelingSubscription
+        ) {
+          return;
+        }
+        setIsManageAccountModalOpen(false);
+        return;
+      }
+
+      if (isCheckoutSuccessModalOpen) {
+        setIsCheckoutSuccessModalOpen(false);
+        return;
+      }
+
+      if (isSettingsModalOpen) {
+        if (updatingLanguage) {
+          return;
+        }
+        setIsSettingsModalOpen(false);
+        setIsManageAccountModalOpen(false);
+        return;
+      }
+
+      setIsAccountDropdownOpen(false);
+      setAccountDropdownAnchorRect(null);
+    };
+
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [
+    cancelingSubscription,
+    isAccountDropdownOpen,
+    isCheckoutSuccessModalOpen,
+    isManageAccountModalOpen,
+    isSettingsModalOpen,
+    savingManageEmail,
+    savingManageName,
+    savingManagePassword,
+    updatingLanguage,
+  ]);
+
+  useEffect(() => {
     if (!isAuthenticated) {
       return;
     }
@@ -1938,7 +2423,8 @@ export default function ChatPage() {
     void loadConversations();
     void loadProjects();
     void loadProfile();
-  }, [isAuthenticated, loadConversations, loadProfile, loadProjects]);
+    void loadChatAccess();
+  }, [isAuthenticated, loadChatAccess, loadConversations, loadProfile, loadProjects]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -1956,11 +2442,50 @@ export default function ChatPage() {
     void loadMessages(currentConversationId);
   }, [currentConversationId, isAuthenticated, loadMessages]);
 
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
+
+    if (!pendingQueryAction) {
+      return;
+    }
+
+    const applySearchParamAction = async () => {
+      const { checkoutSuccess } = pendingQueryAction;
+
+      setIsSettingsModalOpen(false);
+      setIsManageAccountModalOpen(false);
+      setIsAccountDropdownOpen(false);
+      setAccountDropdownAnchorRect(null);
+
+      if (checkoutSuccess) {
+        try {
+          await Promise.all([loadProfile(), loadChatAccess()]);
+        } catch {
+          // no-op
+        }
+        setIsCheckoutSuccessModalOpen(true);
+      }
+
+      if (typeof window !== "undefined") {
+        window.history.replaceState({}, "", "/chat");
+      }
+      setPendingQueryAction(null);
+    };
+
+    void applySearchParamAction();
+  }, [
+    isAuthenticated,
+    loadChatAccess,
+    loadProfile,
+    pendingQueryAction,
+  ]);
+
   const handleSelectConversation = (conversationId: string) => {
     setCurrentConversationId(conversationId);
     setMobileSidebarOpen(false);
-    setIsSidebarHoverExpanded(false);
-    setIsUserPanelOpen(false);
+    closeAccountDropdown();
     setOpenActionsConversationId(null);
     setActionsAnchorRect(null);
     setOpenProjectActionsProjectId(null);
@@ -2354,6 +2879,11 @@ export default function ChatPage() {
   };
 
   const handleNewChat = async () => {
+    if (creatingConversationRef.current) {
+      return;
+    }
+
+    creatingConversationRef.current = true;
     setCreatingConversation(true);
     setError("");
 
@@ -2369,6 +2899,28 @@ export default function ChatPage() {
 
       if (!session) {
         throw new Error("You must be logged in to create a conversation.");
+      }
+
+      if (currentConversationId) {
+        const { count, error: countError } = await supabase
+          .from("messages")
+          .select("id", { count: "exact", head: true })
+          .eq("conversation_id", currentConversationId)
+          .eq("user_id", session.user.id);
+
+        if (countError) {
+          throw new Error(countError.message);
+        }
+
+        if ((count ?? 0) === 0) {
+          setMobileSidebarOpen(false);
+          setOpenActionsConversationId(null);
+          setActionsAnchorRect(null);
+          setOpenProjectActionsProjectId(null);
+          setProjectActionsAnchorRect(null);
+          setRenamingConversationId(null);
+          return;
+        }
       }
 
       const { data, error: createError } = await supabase
@@ -2407,6 +2959,7 @@ export default function ChatPage() {
           : "Failed to create conversation.";
       setError(messageText);
     } finally {
+      creatingConversationRef.current = false;
       setCreatingConversation(false);
     }
   };
@@ -2415,7 +2968,6 @@ export default function ChatPage() {
     setError("");
     setOpenActionsConversationId(null);
     setActionsAnchorRect(null);
-    setIsSidebarCollapsed(false);
     setRenamingConversationId(conversation.id);
     setRenamingTitle(conversation.title);
   };
@@ -2662,11 +3214,351 @@ export default function ChatPage() {
     }
   };
 
+  const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== "Enter" || event.shiftKey) {
+      return;
+    }
+
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
+  };
+
+  const getCopyContentForMessage = (message: ChatMessage) => {
+    const messageText =
+      typeof message.content === "string" ? message.content.trim() : "";
+    if (messageText.length > 0 && !messageText.startsWith("[Image]")) {
+      return messageText;
+    }
+
+    const attachmentUrls = (message.attachments ?? [])
+      .filter((attachment) => attachment.type === "image")
+      .map((attachment) => attachment.url);
+
+    if (attachmentUrls.length > 0) {
+      return attachmentUrls.join("\n");
+    }
+
+    return "";
+  };
+
+  const handleCopyMessage = async (message: ChatMessage) => {
+    if (typeof navigator === "undefined" || !navigator.clipboard) {
+      setError("Clipboard is not available in this browser.");
+      return;
+    }
+
+    const copyText = getCopyContentForMessage(message);
+    if (!copyText) {
+      setError("Nothing to copy for this message.");
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(copyText);
+      setCopiedMessageId(message.id);
+      window.setTimeout(() => {
+        setCopiedMessageId((current) => (current === message.id ? null : current));
+      }, 1400);
+    } catch {
+      setError("Failed to copy message.");
+    }
+  };
+
+  const closeAccountDropdown = () => {
+    setIsAccountDropdownOpen(false);
+    setAccountDropdownAnchorRect(null);
+  };
+
+  const openSettingsLightbox = () => {
+    setSettingsStatusMessage("");
+    setManageStatusMessage("");
+    setManagePassword("");
+    setManageName(accountDisplayName);
+    setManageEmail(userEmail ?? "");
+    closeAccountDropdown();
+    setIsSettingsModalOpen(true);
+  };
+
+  const closeSettingsLightbox = () => {
+    if (updatingLanguage) {
+      return;
+    }
+    setIsSettingsModalOpen(false);
+    setIsManageAccountModalOpen(false);
+  };
+
+  const openManageAccountLightbox = () => {
+    setManageStatusMessage("");
+    setManagePassword("");
+    setManageName(accountDisplayName);
+    setManageEmail(userEmail ?? "");
+    setIsManageAccountModalOpen(true);
+  };
+
+  const closeManageAccountLightbox = () => {
+    if (savingManageName || savingManageEmail || savingManagePassword || cancelingSubscription) {
+      return;
+    }
+    setIsManageAccountModalOpen(false);
+  };
+
+  const goToPricingPage = () => {
+    closeAccountDropdown();
+    setIsSettingsModalOpen(false);
+    setIsManageAccountModalOpen(false);
+    router.push("/pricing");
+  };
+
+  const handleLanguageChange = async (nextLanguage: string) => {
+    setDefaultLanguage(nextLanguage);
+    setSettingsStatusMessage("");
+    setError("");
+    setUpdatingLanguage(true);
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.user) {
+        throw new Error("You must be logged in to update language.");
+      }
+
+      const { error: updateError } = await supabase
+        .from("profiles")
+        .update({ default_language: nextLanguage })
+        .eq("id", session.user.id);
+
+      if (updateError) {
+        throw new Error(updateError.message);
+      }
+
+      setSettingsStatusMessage("Language updated.");
+    } catch (updateLanguageError) {
+      const messageText =
+        updateLanguageError instanceof Error
+          ? updateLanguageError.message
+          : "Failed to update language.";
+      setError(messageText);
+    } finally {
+      setUpdatingLanguage(false);
+    }
+  };
+
+  const handleSaveDisplayName = async () => {
+    const nextName = manageName.trim();
+    if (!nextName) {
+      setManageStatusMessage("Name is required.");
+      return;
+    }
+
+    setSavingManageName(true);
+    setManageStatusMessage("");
+    setError("");
+
+    try {
+      const { error: updateError } = await supabase.auth.updateUser({
+        data: { full_name: nextName },
+      });
+
+      if (updateError) {
+        throw new Error(updateError.message);
+      }
+
+      setUserDisplayName(nextName);
+      setManageStatusMessage("Name updated.");
+    } catch (updateNameError) {
+      const messageText =
+        updateNameError instanceof Error
+          ? updateNameError.message
+          : "Failed to update name.";
+      setError(messageText);
+    } finally {
+      setSavingManageName(false);
+    }
+  };
+
+  const handleSaveEmail = async () => {
+    const nextEmail = manageEmail.trim();
+    if (!nextEmail || !nextEmail.includes("@")) {
+      setManageStatusMessage("Enter a valid email.");
+      return;
+    }
+
+    setSavingManageEmail(true);
+    setManageStatusMessage("");
+    setError("");
+
+    try {
+      const { error: updateError } = await supabase.auth.updateUser({
+        email: nextEmail,
+      });
+
+      if (updateError) {
+        throw new Error(updateError.message);
+      }
+
+      setUserEmail(nextEmail);
+      setManageStatusMessage("Email update requested. Confirm via inbox.");
+    } catch (updateEmailError) {
+      const messageText =
+        updateEmailError instanceof Error
+          ? updateEmailError.message
+          : "Failed to update email.";
+      setError(messageText);
+    } finally {
+      setSavingManageEmail(false);
+    }
+  };
+
+  const handleSavePassword = async () => {
+    if (managePassword.length < 8) {
+      setManageStatusMessage("Password must contain at least 8 characters.");
+      return;
+    }
+
+    setSavingManagePassword(true);
+    setManageStatusMessage("");
+    setError("");
+
+    try {
+      const { error: updateError } = await supabase.auth.updateUser({
+        password: managePassword,
+      });
+
+      if (updateError) {
+        throw new Error(updateError.message);
+      }
+
+      setManagePassword("");
+      setManageStatusMessage("Password updated.");
+    } catch (updatePasswordError) {
+      const messageText =
+        updatePasswordError instanceof Error
+          ? updatePasswordError.message
+          : "Failed to update password.";
+      setError(messageText);
+    } finally {
+      setSavingManagePassword(false);
+    }
+  };
+
+  const handleCancelStripeSubscription = async () => {
+    if (cancelAtPeriodEnd) {
+      setManageStatusMessage(
+        `Cancellation already scheduled. Access remains active until ${
+          formatMessageTimestamp(subscriptionRenewalDate) || "the current renewal date"
+        }.`
+      );
+      return;
+    }
+
+    const {
+      data: { session },
+      error: sessionError,
+    } = await supabase.auth.getSession();
+
+    if (sessionError) {
+      setError(sessionError.message);
+      return;
+    }
+
+    if (!session?.access_token) {
+      setError("Unauthorized. Please sign in again.");
+      return;
+    }
+
+    setCancelingSubscription(true);
+    setManageStatusMessage("");
+
+    try {
+      const response = await fetch("/api/stripe/subscription", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+
+      const payload = (await response.json()) as StripeSubscriptionStateResponse;
+
+      if (!response.ok) {
+        throw new Error(payload.error || "Failed to cancel subscription.");
+      }
+
+      const nextPeriodEnd =
+        payload.subscription && typeof payload.subscription.current_period_end === "string"
+          ? payload.subscription.current_period_end
+          : subscriptionRenewalDate;
+
+      if (typeof nextPeriodEnd === "string") {
+        setSubscriptionRenewalDate(nextPeriodEnd);
+      }
+
+      if (payload.subscription && typeof payload.subscription.status === "string") {
+        setSubscriptionStatus(payload.subscription.status);
+      }
+
+      setCancelAtPeriodEnd(Boolean(payload.subscription?.cancel_at_period_end));
+      setManageStatusMessage(
+        `Cancellation scheduled. You keep full access until ${
+          formatMessageTimestamp(nextPeriodEnd) || "the end of the current billing period"
+        }.`
+      );
+    } catch (cancelSubscriptionError) {
+      const messageText =
+        cancelSubscriptionError instanceof Error
+          ? cancelSubscriptionError.message
+          : "Failed to cancel subscription.";
+      setError(messageText);
+    } finally {
+      setCancelingSubscription(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (signingOut) {
+      return;
+    }
+
+    closeAccountDropdown();
+    setIsSettingsModalOpen(false);
+    setIsManageAccountModalOpen(false);
+    setSigningOut(true);
+    setError("");
+
+    try {
+      const { error: signOutError } = await supabase.auth.signOut();
+      if (signOutError) {
+        throw new Error(signOutError.message);
+      }
+      router.replace("/login");
+    } catch (signOutRequestError) {
+      const messageText =
+        signOutRequestError instanceof Error
+          ? signOutRequestError.message
+          : "Failed to sign out.";
+      setError(messageText);
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const message = input.trim();
     const pendingImagesToSend = [...pendingImageAttachments];
+    if (!hasChatAccess) {
+      setIsUpgradeOverlayOpen(true);
+      setError("Upgrade to continue using GPT-4.");
+      return;
+    }
+
     if (
       (message.length === 0 && pendingImagesToSend.length === 0) ||
       loading ||
@@ -2678,6 +3570,7 @@ export default function ChatPage() {
     const optimisticBaseId = Date.now();
     const optimisticUserMessageId = `temp-user-${optimisticBaseId}`;
     const optimisticAssistantMessageId = `temp-assistant-${optimisticBaseId}`;
+    const optimisticTimestamp = new Date().toISOString();
     const optimisticAttachments: MessageAttachment[] = pendingImagesToSend.map(
       (attachment) => ({
         type: "image",
@@ -2693,6 +3586,7 @@ export default function ChatPage() {
         content: message.length > 0 ? message : "",
         type: optimisticAttachments.length > 0 ? "image" : "text",
         file_url: null,
+        created_at: optimisticTimestamp,
         metadata: null,
         attachments: optimisticAttachments,
         status: "done",
@@ -2703,6 +3597,7 @@ export default function ChatPage() {
         content: null,
         type: "text",
         file_url: null,
+        created_at: optimisticTimestamp,
         metadata: null,
         attachments: null,
         status: "loading",
@@ -2756,9 +3651,24 @@ export default function ChatPage() {
       if (!response.ok) {
         let errorText = "Failed to get a response.";
         try {
-          const errorPayload = (await response.json()) as { error?: string };
+          const errorPayload = (await response.json()) as ChatAccessResponse;
           if (typeof errorPayload.error === "string" && errorPayload.error.trim()) {
             errorText = errorPayload.error;
+          }
+
+          if (response.status === 402 || errorPayload.paywall) {
+            setHasChatAccess(false);
+            setIsUpgradeOverlayOpen(true);
+            setTrialMessagesUsed(
+              typeof errorPayload.trial_messages_used === "number"
+                ? errorPayload.trial_messages_used
+                : null
+            );
+            setTrialMessagesRemaining(
+              typeof errorPayload.trial_messages_remaining === "number"
+                ? errorPayload.trial_messages_remaining
+                : null
+            );
           }
         } catch {
           // no-op
@@ -2815,6 +3725,7 @@ export default function ChatPage() {
 
         if (typeof event.credits_remaining === "number") {
           setCredits(event.credits_remaining);
+          setTrialMessagesRemaining(event.credits_remaining);
         }
 
         if (typeof event.model === "string" && isChatModelId(event.model)) {
@@ -2904,10 +3815,10 @@ export default function ChatPage() {
     const isActionsOpen = openActionsConversationId === conversation.id;
     const isDragging = draggingConversationId === conversation.id;
     const rowTone = isActive
-      ? "bg-[#f0e5cd] text-[var(--primary)]"
+      ? "border border-emerald-400/40 bg-emerald-500/15 text-emerald-100 shadow-[0_0_0_1px_rgba(16,185,129,0.25),0_0_18px_rgba(16,185,129,0.2)]"
       : conversation.is_pinned
-        ? "bg-[rgba(233,185,73,0.12)] text-[#e7ebdf] hover:bg-[rgba(212,160,23,0.18)]"
-        : "text-[#e7ebdf] hover:bg-[var(--sidebar-hover)]";
+        ? "border border-amber-300/30 bg-amber-300/10 text-amber-100 hover:bg-amber-300/15"
+        : "text-slate-200 hover:bg-slate-800/70";
 
     return (
       <div
@@ -2960,7 +3871,7 @@ export default function ChatPage() {
                       handleCancelRenameConversation();
                     }
                   }}
-                  className="input-base w-full rounded-lg px-2 py-1 text-sm"
+                  className="w-full rounded-lg border border-emerald-300/35 bg-slate-900/90 px-2 py-1 text-sm text-slate-100 focus:border-emerald-300/55 focus:outline-none"
                 />
               ) : (
                 <div className="flex min-w-0 items-center gap-2">
@@ -2970,7 +3881,7 @@ export default function ChatPage() {
               )}
               <p
                 className={`mt-1 text-xs ${
-                  isActive ? "text-[var(--muted)]" : "text-[#bcc4b1]"
+                  isActive ? "text-emerald-100/70" : "text-slate-400"
                 }`}
               >
                 {new Date(conversation.updated_at).toLocaleString()}
@@ -3001,10 +3912,10 @@ export default function ChatPage() {
           }}
           className={`absolute right-2 top-2 rounded-md px-1.5 py-1 text-sm font-semibold leading-none transition ${
             isActionsOpen
-              ? "bg-[var(--surface)] text-[var(--foreground)] opacity-100"
+              ? "bg-slate-800 text-slate-100 opacity-100"
               : isActive
-                ? "text-[var(--foreground)] opacity-100 hover:bg-[#e8d7bd]"
-              : "text-[#d8dece] opacity-0 group-hover/conversation:opacity-100 hover:bg-[var(--sidebar-hover)]"
+                ? "text-slate-100 opacity-100 hover:bg-slate-800/90"
+              : "text-slate-300 opacity-0 group-hover/conversation:opacity-100 hover:bg-slate-800/70"
           }`}
           title="Conversation actions"
         >
@@ -3046,101 +3957,167 @@ export default function ChatPage() {
   }
 
   return (
-    <main className="app-shell py-4 sm:py-6">
+    <main
+      data-chat-theme={chatTheme}
+      className="chat-theme-root relative min-h-[100dvh] overflow-hidden bg-[var(--chat-bg)] text-[var(--chat-fg)]"
+    >
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_58%_32%,rgba(16,185,129,0.12),transparent_46%),radial-gradient(circle_at_16%_84%,rgba(34,211,238,0.08),transparent_38%)]" />
       {isGlobalDropOverlayVisible && (
-        <div className="pointer-events-none fixed inset-0 z-[10020] flex items-center justify-center bg-black/45 p-6">
-          <div className="rounded-2xl border border-white/30 bg-black/55 px-6 py-5 text-center backdrop-blur-sm">
-            <p className="text-base font-semibold text-white">
+        <div className="pointer-events-none fixed inset-0 z-[10030] flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm">
+          <div className="rounded-2xl border border-emerald-300/40 bg-slate-950/85 px-6 py-5 text-center shadow-[0_0_26px_rgba(16,185,129,0.24)]">
+            <p className="text-base font-semibold text-emerald-100">
               Drop files to add to the conversation
             </p>
-            <p className="mt-1 text-xs text-white/80">
+            <p className="mt-1 text-xs text-emerald-100/70">
               PNG, JPEG, WEBP up to 10MB, max 10 images
             </p>
           </div>
         </div>
       )}
 
-      <section className="relative mx-auto flex h-[calc(100vh-10.75rem)] w-full max-w-[1680px] overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-card)]">
+      {isUpgradeOverlayOpen && !hasChatAccess && (
+        <div className="fixed inset-0 z-[10057] flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-3xl border border-emerald-300/35 bg-slate-950/92 p-5 shadow-[0_0_40px_rgba(16,185,129,0.22)] backdrop-blur-xl sm:p-6">
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-100/80">
+              Access required
+            </p>
+            <h3 className="mt-2 text-xl font-semibold text-slate-100">
+              Upgrade to continue using GPT-4
+            </h3>
+            <p className="mt-3 text-sm text-slate-300">
+              Your free trial is exhausted. Choose a plan to keep chatting with full GPT-4
+              capabilities.
+            </p>
+            <p className="mt-2 text-xs text-slate-400">
+              Trial used: {trialMessagesUsed ?? 0} messages
+              {typeof trialMessagesRemaining === "number"
+                ? ` • Remaining: ${trialMessagesRemaining}`
+                : ""}
+            </p>
+
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  goToPricingPage();
+                }}
+                className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100"
+              >
+                View Plans
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  goToPricingPage();
+                }}
+                className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-3 py-2 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/30"
+              >
+                Upgrade Now
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <section className="relative flex h-[100dvh] w-full overflow-hidden bg-[var(--chat-bg-soft)]">
         <div
-          className={`fixed inset-0 z-20 bg-black/30 transition lg:hidden ${
+          className={`fixed inset-0 z-20 bg-black/60 transition lg:hidden ${
             mobileSidebarOpen ? "opacity-100" : "pointer-events-none opacity-0"
           }`}
           onClick={() => setMobileSidebarOpen(false)}
         />
-        <div
-          className={`absolute inset-0 z-30 bg-black/25 transition ${
-            isUserPanelOpen ? "opacity-100" : "pointer-events-none opacity-0"
-          }`}
-          onClick={() => setIsUserPanelOpen(false)}
-        />
 
         <aside
-          onMouseEnter={() => {
-            if (isSidebarCollapsed) {
-              setIsSidebarHoverExpanded(true);
-            }
-          }}
-          onMouseLeave={() => {
-            if (isSidebarCollapsed) {
-              setIsSidebarHoverExpanded(false);
-            }
-          }}
-          className={`absolute left-0 top-0 z-30 flex h-full flex-col border-r border-[var(--sidebar-border)] bg-[var(--sidebar)] transition-all duration-300 lg:relative lg:z-0 ${
+          className={`absolute left-0 top-0 z-30 flex h-full flex-col border-r border-emerald-500/20 bg-[var(--chat-sidebar-bg)] backdrop-blur-xl transition-all duration-300 lg:relative lg:z-0 ${
             mobileSidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
-          } ${sidebarExpanded ? "w-80" : "w-80 lg:w-20"} ${
-            sidebarExpanded ? "opacity-100" : "lg:opacity-95"
+          } ${sidebarExpanded ? "w-80" : "w-16"} ${
+            sidebarExpanded ? "opacity-100" : "opacity-95"
           }`}
         >
-          <div className="flex items-center gap-2 border-b border-[var(--sidebar-border)] p-3">
-            <button
-              type="button"
-              onClick={handleNewChat}
-              disabled={creatingConversation}
-              className="rounded-xl border border-[var(--accent-soft)] bg-[var(--accent)] px-3 py-2 text-sm font-medium text-[#f8f3e7] transition hover:bg-[#5f412e] disabled:cursor-not-allowed disabled:opacity-70"
+          <div className="border-b border-emerald-500/15 p-3">
+            <div
+              className={`flex ${
+                sidebarExpanded
+                  ? "items-center justify-between"
+                  : "flex-col items-center gap-2"
+              }`}
             >
-              {!sidebarExpanded ? "+" : creatingConversation ? "Creating..." : "New Chat"}
-            </button>
+              <div
+                className={`group inline-flex items-center ${
+                  sidebarExpanded ? "gap-2" : ""
+                }`}
+              >
+                <span className="logo-mark inline-flex h-9 w-9 items-center justify-center rounded-xl text-xs font-bold text-emerald-100 transition group-hover:scale-[1.03] group-hover:shadow-[0_0_18px_rgba(16,185,129,0.3)]">
+                  E4
+                </span>
+                {sidebarExpanded && (
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-100/85">
+                    Echo 4
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsSidebarCollapsed((value) => !value)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/70 bg-slate-900/65 text-slate-400 transition hover:border-emerald-300/35 hover:text-emerald-100"
+                title={sidebarExpanded ? "Collapse sidebar" : "Expand sidebar"}
+                aria-label={sidebarExpanded ? "Collapse sidebar" : "Expand sidebar"}
+              >
+                <SidebarToggleIcon collapsed={!sidebarExpanded} />
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => {
-                setIsSidebarHoverExpanded(false);
-                setIsSidebarCollapsed((value) => !value);
+                setMobileSidebarOpen(false);
+                void handleNewChat();
               }}
-              className="ml-auto rounded-lg border border-[var(--sidebar-border)] px-2 py-1 text-xs text-[#dae3d8] transition hover:bg-[var(--sidebar-hover)]"
+              disabled={creatingConversation || loading}
+              className={`mt-3 inline-flex h-10 items-center rounded-xl border border-slate-700/80 bg-slate-900/80 text-slate-300 transition hover:border-emerald-300/35 hover:text-emerald-100 disabled:opacity-60 ${
+                sidebarExpanded ? "w-full justify-start gap-2 px-3" : "w-10 justify-center"
+              }`}
+              title="New chat"
             >
-              {sidebarExpanded ? "<" : ">"}
+              <ChatIcon />
+              {sidebarExpanded && (
+                <span className="text-sm font-medium">
+                  {creatingConversation ? "Creating..." : "New chat"}
+                </span>
+              )}
             </button>
+
           </div>
 
-          <div className="flex-1 space-y-1 overflow-y-auto p-2">
-            {projects.length === 0 &&
-              pinnedConversations.length === 0 &&
-              regularConversations.length === 0 &&
-              sidebarExpanded && (
-              <p className="px-2 py-3 text-sm text-[#d5dacd]">No conversations yet.</p>
-            )}
-
+          <div className="flex-1 overflow-y-auto p-2">
             {sidebarExpanded && (
-              <div className="flex items-center justify-between px-2 pb-1 pt-2">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#b7c1ae]">
-                  Projects
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleOpenCreateProjectModal(null)}
-                  className="rounded-md border border-[var(--sidebar-border)] px-1.5 py-0.5 text-xs text-[#d8dece] transition hover:bg-[var(--sidebar-hover)]"
-                  title="New project"
-                >
-                  +
-                </button>
-              </div>
-            )}
+              <>
+                {projects.length === 0 &&
+                  pinnedConversations.length === 0 &&
+                  regularConversations.length === 0 && (
+                <p className="px-2 py-3 text-sm text-slate-500">No conversations yet.</p>
+              )}
 
-            {projects.length === 0 && sidebarExpanded && (
-              <p className="px-2 pb-2 text-xs text-[#b7c1ae]">No projects yet.</p>
-            )}
+                <div className="flex items-center justify-between px-2 pb-1 pt-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#b7c1ae]">
+                    Projects
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenCreateProjectModal(null)}
+                    className="rounded-md border border-slate-700/80 px-1.5 py-0.5 text-xs text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100"
+                    title="New project"
+                  >
+                    +
+                  </button>
+                </div>
 
-                        {projects.map((project) => {
+                {projects.length === 0 && (
+                  <p className="px-2 pb-2 text-xs text-slate-500">No projects yet.</p>
+                )}
+
+                {projects.map((project) => {
               const projectConversations = conversationsByProjectId.get(project.id) ?? [];
               const isCollapsed = collapsedProjectIds[project.id] ?? false;
               const isDropTarget = dragOverProjectId === project.id;
@@ -3165,8 +4142,8 @@ export default function ChatPage() {
                     }}
                     className={`flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-sm transition ${
                       isDropTarget
-                        ? "bg-[#214535] text-[#f0e5cd] ring-1 ring-[var(--accent)]"
-                        : "text-[#e7ebdf] hover:bg-[var(--sidebar-hover)]"
+                        ? "bg-emerald-500/20 text-emerald-100 ring-1 ring-emerald-300/40"
+                        : "text-slate-200 hover:bg-slate-800/70"
                     }`}
                     title={project.name}
                   >
@@ -3176,10 +4153,10 @@ export default function ChatPage() {
                         <span className="min-w-0 flex-1 truncate pr-7 font-medium">
                           {project.name}
                         </span>
-                        <span className="text-xs text-[#bcc4b1]">
+                        <span className="text-xs text-slate-400">
                           {projectConversations.length}
                         </span>
-                        <span className="text-xs text-[#bcc4b1]">
+                        <span className="text-xs text-slate-400">
                           {isCollapsed ? "+" : "-"}
                         </span>
                       </>
@@ -3209,8 +4186,8 @@ export default function ChatPage() {
                       }}
                       className={`absolute right-8 top-2 rounded-md px-1.5 py-1 text-sm font-semibold leading-none transition ${
                         isProjectActionsOpen
-                          ? "bg-[var(--surface)] text-[var(--foreground)] opacity-100"
-                          : "text-[#d8dece] opacity-0 group-hover/project:opacity-100 hover:bg-[var(--sidebar-hover)]"
+                          ? "bg-slate-800 text-slate-100 opacity-100"
+                          : "text-slate-300 opacity-0 group-hover/project:opacity-100 hover:bg-slate-800/70"
                       }`}
                       title="Project actions"
                     >
@@ -3235,102 +4212,175 @@ export default function ChatPage() {
                 </div>
               );
             })}
-            {sidebarExpanded && pinnedConversations.length > 0 && (
-              <div className="px-2 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#b7c1ae]">
-                Pinned chats
-              </div>
+                {pinnedConversations.length > 0 && (
+                  <div className="px-2 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                    Pinned chats
+                  </div>
+                )}
+
+                {pinnedConversations.map((conversation) => renderConversationItem(conversation))}
+
+                {regularConversations.length > 0 && (
+                  <div className="px-2 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                    Chats
+                  </div>
+                )}
+
+                {regularConversations.map((conversation) => renderConversationItem(conversation))}
+              </>
             )}
-
-            {pinnedConversations.map((conversation) => renderConversationItem(conversation))}
-
-            {sidebarExpanded && regularConversations.length > 0 && (
-              <div className="px-2 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#b7c1ae]">
-                Chats
-              </div>
-            )}
-
-            {regularConversations.map((conversation) => renderConversationItem(conversation))}
           </div>
 
-          {sidebarExpanded && (
-            <div className="space-y-2 border-t border-[var(--sidebar-border)] p-3">
-              <Link
-                href="/settings"
-                onClick={() => setMobileSidebarOpen(false)}
-                className="btn-secondary inline-flex w-full items-center justify-center rounded-lg px-3 py-2 text-sm font-medium transition"
+          <div className="border-t border-emerald-500/15 p-3">
+            {sidebarExpanded && (
+              <div className="mb-3 rounded-xl border border-emerald-300/30 bg-slate-900/75 px-3 py-2.5">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-100/80">
+                  Subscription
+                </p>
+                <p className="mt-1 text-sm font-semibold text-slate-100">
+                  {subscriptionName ?? "No active plan"}
+                </p>
+                {hasActiveSubscription ? (
+                  <p className="mt-1 text-xs text-slate-300">
+                    {cancelAtPeriodEnd
+                      ? `Canceled. Access remains active until ${
+                          formatMessageTimestamp(subscriptionRenewalDate) || "period end"
+                        }.`
+                      : `Status: ${subscriptionStatus ?? "-"}${
+                          formatMessageTimestamp(subscriptionRenewalDate)
+                            ? ` • Renewal: ${formatMessageTimestamp(subscriptionRenewalDate)}`
+                            : ""
+                        }`}
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={goToPricingPage}
+                    className="mt-2 inline-flex items-center justify-center rounded-lg border border-emerald-300/45 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-100 transition hover:bg-emerald-500/25"
+                  >
+                    Choose plan
+                  </button>
+                )}
+              </div>
+            )}
+
+            {sidebarExpanded ? (
+              <button
+                ref={accountDropdownButtonRef}
+                type="button"
+                data-account-dropdown-button
+                onClick={(event) => {
+                  const anchorRect = event.currentTarget.getBoundingClientRect();
+                  setIsAccountDropdownOpen((previous) => {
+                    const isOpening = !previous;
+                    setAccountDropdownAnchorRect(isOpening ? anchorRect : null);
+                    if (!isOpening) {
+                      return false;
+                    }
+                    setOpenActionsConversationId(null);
+                    setActionsAnchorRect(null);
+                    setOpenProjectActionsProjectId(null);
+                    setProjectActionsAnchorRect(null);
+                    setIsModelSelectorOpen(false);
+                    setModelSelectorAnchorRect(null);
+                    return true;
+                  });
+                }}
+                className="flex w-full min-w-0 items-center gap-2 rounded-xl border border-emerald-300/35 bg-slate-900/80 px-2.5 py-2 text-left text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.14)] transition hover:border-emerald-200/55"
+                title="Account menu"
               >
-                Settings
-              </Link>
-              <Link
-                href="/dashboard"
-                onClick={() => setMobileSidebarOpen(false)}
-                className="inline-flex w-full items-center justify-center rounded-lg border border-[var(--sidebar-border)] px-3 py-2 text-sm font-medium text-[#e7ebdf] transition hover:bg-[var(--sidebar-hover)]"
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-xs font-semibold">
+                  {profileBubbleLabel}
+                </span>
+                <span className="min-w-0 truncate text-sm font-medium">
+                  {userEmail ?? accountDisplayName}
+                </span>
+              </button>
+            ) : (
+              <button
+                ref={accountDropdownButtonRef}
+                type="button"
+                data-account-dropdown-button
+                onClick={(event) => {
+                  const anchorRect = event.currentTarget.getBoundingClientRect();
+                  setIsAccountDropdownOpen((previous) => {
+                    const isOpening = !previous;
+                    setAccountDropdownAnchorRect(isOpening ? anchorRect : null);
+                    if (!isOpening) {
+                      return false;
+                    }
+                    setOpenActionsConversationId(null);
+                    setActionsAnchorRect(null);
+                    setOpenProjectActionsProjectId(null);
+                    setProjectActionsAnchorRect(null);
+                    setIsModelSelectorOpen(false);
+                    setModelSelectorAnchorRect(null);
+                    return true;
+                  });
+                }}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-emerald-300/35 bg-emerald-500/10 text-xs font-semibold text-emerald-100 transition hover:border-emerald-300/60 hover:bg-emerald-500/20"
+                title="Account menu"
               >
-                Dashboard
-              </Link>
-            </div>
-          )}
+                {profileBubbleLabel}
+              </button>
+            )}
+          </div>
+
         </aside>
 
-        <div className="relative flex min-w-0 flex-1 flex-col bg-[color:var(--surface)]">
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_35%,rgba(255,255,255,0.14)_0%,rgba(255,255,255,0.06)_44%,transparent_82%)] opacity-35" />
+        <div className="relative flex min-w-0 flex-1 flex-col bg-[var(--chat-bg-soft)]">
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_35%,rgba(16,185,129,0.12)_0%,rgba(16,185,129,0.04)_40%,transparent_76%)] opacity-60" />
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_72%_84%,rgba(20,184,166,0.1),transparent_42%)]" />
 
-          <header className="relative z-10 flex items-center gap-2 border-b border-[var(--border)] bg-[var(--surface-soft)] px-4 py-3 sm:px-6 sm:py-3.5">
-            <button
-              type="button"
-              onClick={() => setMobileSidebarOpen(true)}
-              className="rounded-lg border border-[var(--border)] px-2 py-0.5 text-xs text-[var(--muted)] transition hover:bg-white lg:hidden"
-            >
-              Menu
-            </button>
-            <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
-              <div className="min-w-0 flex-1 pr-2">
-                <h1
-                  title={currentConversationTitle}
-                  className="break-words text-base font-semibold leading-snug text-[var(--primary)] sm:text-[17px]"
-                >
-                  {currentConversationTitle}
-                </h1>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="relative">
-                  <button
-                    ref={modelSelectorButtonRef}
-                    type="button"
-                    data-model-selector-button
-                    onClick={(event) => {
-                      const anchorRect = event.currentTarget.getBoundingClientRect();
-                      setIsUserPanelOpen(false);
-                      setIsModelSelectorOpen((previous) => {
-                        const isOpening = !previous;
-                        setModelSelectorAnchorRect(isOpening ? anchorRect : null);
-                        return isOpening;
-                      });
-                    }}
-                    className="inline-flex items-center gap-1 rounded-full transition hover:opacity-90"
-                    title="Select model"
-                  >
-                    <ModelBadge label={selectedModelOption.badgeLabel} />
-                    <span className="text-xs text-[var(--muted)]">
-                      {isModelSelectorOpen ? "^" : "v"}
-                    </span>
-                  </button>
+          <button
+            type="button"
+            onClick={() => setChatTheme((current) => (current === "dark" ? "light" : "dark"))}
+            className="fixed bottom-7 right-4 z-[10062] inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-200 shadow-[0_0_18px_rgba(16,185,129,0.16)] transition hover:border-emerald-300/40 hover:text-emerald-100 sm:bottom-8 sm:right-6"
+            title={chatTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            aria-label={chatTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+          >
+            <MoonIcon />
+          </button>
+
+          {isAccountDropdownOpen &&
+            accountDropdownMenuPosition &&
+            typeof window !== "undefined" &&
+            createPortal(
+              <div
+                ref={accountDropdownMenuRef}
+                data-account-dropdown-menu
+                className="fixed z-[10070] w-60 rounded-2xl border border-emerald-300/35 bg-slate-950/95 p-2 shadow-[0_0_28px_rgba(16,185,129,0.2)] backdrop-blur-xl animate-[profilePanelIn_180ms_cubic-bezier(0.22,1,0.36,1)]"
+                style={{
+                  top: accountDropdownMenuPosition.top,
+                  left: accountDropdownMenuPosition.left,
+                }}
+              >
+                <div className="px-2 py-2">
+                  <p className="truncate text-sm font-semibold text-slate-100">
+                    {accountDisplayName}
+                  </p>
                 </div>
+                <div className="mx-1 my-1 h-px bg-slate-800/90" />
+                <button
+                  type="button"
+                  onClick={openSettingsLightbox}
+                  className="flex w-full items-center rounded-xl px-3 py-2 text-left text-sm text-slate-200 transition hover:bg-slate-800/80 hover:text-emerald-100"
+                >
+                  Settings
+                </button>
                 <button
                   type="button"
                   onClick={() => {
-                    setIsModelSelectorOpen(false);
-                    setModelSelectorAnchorRect(null);
-                    setIsUserPanelOpen((previous) => !previous);
+                    void handleSignOut();
                   }}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--muted)] transition hover:text-[var(--primary)]"
-                  title="Toggle user panel"
+                  disabled={signingOut}
+                  className="mt-1 flex w-full items-center rounded-xl px-3 py-2 text-left text-sm text-red-200 transition hover:bg-red-500/15 disabled:opacity-60"
                 >
-                  <UserPanelIcon />
+                  {signingOut ? "Signing out..." : "Sign out"}
                 </button>
-              </div>
-            </div>
-          </header>
+              </div>,
+              document.body
+            )}
 
           {isModelSelectorOpen &&
             modelSelectorMenuPosition &&
@@ -3340,7 +4390,7 @@ export default function ChatPage() {
                 ref={modelSelectorMenuRef}
                 data-model-selector-menu
                 onMouseDown={(event) => event.stopPropagation()}
-                className="fixed z-[10060] w-36 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[var(--shadow-card)]"
+                className="fixed z-[10060] w-40 rounded-xl border border-emerald-300/35 bg-slate-950/95 p-1 shadow-[0_0_22px_rgba(16,185,129,0.18)] backdrop-blur-xl"
                 style={{
                   top: modelSelectorMenuPosition.top,
                   left: modelSelectorMenuPosition.left,
@@ -3365,8 +4415,8 @@ export default function ChatPage() {
                     }}
                     className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm transition ${
                       selectedModel === option.id
-                        ? "bg-[var(--surface-soft)] text-[var(--primary)]"
-                        : "text-[var(--foreground)] hover:bg-[var(--surface-soft)]"
+                        ? "bg-emerald-500/15 text-emerald-100"
+                        : "text-slate-200 hover:bg-slate-800/80"
                     }`}
                   >
                     {option.label}
@@ -3376,18 +4426,21 @@ export default function ChatPage() {
               document.body
             )}
 
-          <div className="relative z-10 flex-1 overflow-y-auto px-4 py-4 sm:px-8">
-            <div className="mx-auto w-full max-w-[1080px] space-y-0">
-              {!currentConversationId && (
-                <p className="text-sm text-[var(--muted)]">
-                  Select a conversation or create a new one.
-                </p>
-              )}
+          <div className="relative z-10 flex-1 overflow-y-auto px-4 pb-52 pt-10 sm:px-8 sm:pb-56 sm:pt-14">
+            {messages.length === 0 && (
+              <div className="pointer-events-none absolute inset-x-0 top-[18%] flex justify-center px-4">
+                <div className="text-center">
+                  <div className="logo-mark mx-auto mb-6 inline-flex h-16 w-16 items-center justify-center rounded-2xl text-xl font-bold text-emerald-100 shadow-[0_0_34px_rgba(16,185,129,0.28)]">
+                    E4
+                  </div>
+                  <p className="text-sm text-slate-300 sm:text-base">
+                    Ask Anything. Build Fast. Stay in Flow.
+                  </p>
+                </div>
+              </div>
+            )}
 
-              {currentConversationId && messages.length === 0 && (
-                <p className="text-sm text-[var(--muted)]">Start by sending your first message.</p>
-              )}
-
+            <div className="mx-auto w-full max-w-[980px] space-y-0">
               {messages.map((message, index) => {
                 const previousMessage = index > 0 ? messages[index - 1] : null;
                 const isGroupedWithPrevious =
@@ -3415,6 +4468,10 @@ export default function ChatPage() {
                   !message.content.trim().startsWith("[Image]");
                 const assistantIsStreaming =
                   message.role === "assistant" && message.status === "loading";
+                const messageTimestamp =
+                  formatMessageTimestamp(message.created_at) || "Now";
+                const copyMessageValue = getCopyContentForMessage(message);
+                const isMessageCopyable = copyMessageValue.length > 0;
 
                 return (
                   <div
@@ -3425,10 +4482,10 @@ export default function ChatPage() {
                     style={{ animation: "chatMessageIn 200ms ease-out" }}
                   >
                     <div
-                      className={`max-w-[94%] rounded-[1.35rem] transition-[box-shadow,filter,transform] duration-200 hover:brightness-[1.01] sm:max-w-[86%] lg:max-w-[74%] ${
+                      className={`max-w-[94%] rounded-[1.35rem] transition-[box-shadow,filter,transform] duration-200 hover:brightness-[1.02] sm:max-w-[86%] lg:max-w-[74%] ${
                         message.role === "user"
-                          ? "bg-[var(--primary)] text-[#f7f2e5] shadow-[0_8px_18px_rgba(27,68,47,0.20)] hover:shadow-[0_11px_22px_rgba(27,68,47,0.24)]"
-                          : "border border-[var(--border)]/95 bg-[var(--surface-soft)] text-[var(--foreground)] shadow-[0_10px_24px_rgba(17,35,28,0.09)] hover:shadow-[0_12px_28px_rgba(17,35,28,0.12)]"
+                          ? "border border-emerald-300/35 bg-emerald-500/14 text-emerald-50 shadow-[0_10px_28px_rgba(16,185,129,0.22)] hover:shadow-[0_0_24px_rgba(16,185,129,0.24)]"
+                          : "border border-slate-700/80 bg-slate-900/70 text-slate-100 shadow-[0_10px_24px_rgba(0,0,0,0.42)] hover:shadow-[0_0_24px_rgba(20,184,166,0.14)]"
                       }`}
                     >
                       <div className="space-y-2.5 px-4 py-4">
@@ -3447,7 +4504,7 @@ export default function ChatPage() {
                                       : "Image"
                                   );
                                 }}
-                                className="overflow-hidden rounded-xl border border-[var(--border)]/60 bg-black/10"
+                                className="overflow-hidden rounded-xl border border-emerald-300/30 bg-black/20"
                                 title="Open image preview"
                               >
                                 <Image
@@ -3466,8 +4523,8 @@ export default function ChatPage() {
                           <p
                             className={`max-w-[68ch] whitespace-pre-wrap ${
                               message.role === "assistant"
-                                ? "text-[15px] leading-[1.78]"
-                                : "text-[14px] leading-[1.65]"
+                                ? "text-[15px] leading-[1.78] text-slate-100"
+                                : "text-[14px] leading-[1.7] text-emerald-50"
                             }`}
                           >
                             {message.content}
@@ -3478,6 +4535,30 @@ export default function ChatPage() {
                             <AssistantLoader />
                           </div>
                         )}
+                        <div
+                          className={`flex items-center justify-between gap-3 text-[11px] ${
+                            message.role === "user" ? "text-emerald-100/75" : "text-slate-400"
+                          }`}
+                        >
+                          <span className="truncate">{messageTimestamp}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleCopyMessage(message);
+                            }}
+                            disabled={!isMessageCopyable}
+                            className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                              isMessageCopyable
+                                ? message.role === "user"
+                                  ? "border-emerald-200/35 text-emerald-100 hover:border-emerald-200/55"
+                                  : "border-slate-600/70 text-slate-300 hover:border-slate-500"
+                                : "cursor-not-allowed border-slate-700/70 text-slate-500"
+                            }`}
+                            title={isMessageCopyable ? "Copy message" : "Nothing to copy"}
+                          >
+                            {copiedMessageId === message.id ? "Copied" : "Copy"}
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -3488,10 +4569,12 @@ export default function ChatPage() {
             </div>
           </div>
 
-          <div className="sticky bottom-0 z-20 border-t border-[var(--border)] bg-[var(--surface-soft)] px-4 py-5 shadow-[0_-10px_24px_rgba(17,35,28,0.07)] backdrop-blur-sm sm:px-8">
-            <div className="mx-auto w-full max-w-[1080px]">
+          <div className="absolute inset-x-0 bottom-0 z-20 px-4 pb-6 pt-10 sm:px-8 sm:pb-8">
+            <div className="mx-auto w-full max-w-[980px]">
               {error && (
-                <p className="alert-error mb-3 rounded-xl px-3 py-2 text-sm">{error}</p>
+                <p className="mb-3 rounded-xl border border-red-400/35 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+                  {error}
+                </p>
               )}
 
               <input
@@ -3504,12 +4587,12 @@ export default function ChatPage() {
               />
 
               {pendingImageAttachments.length > 0 && (
-                <div className="mb-3 overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2">
+                <div className="mb-3 overflow-x-auto rounded-2xl border border-emerald-300/25 bg-slate-950/75 p-2 backdrop-blur-xl">
                   <div className="flex min-w-max items-center gap-2">
                     {pendingImageAttachments.map((attachment) => (
                       <div
                         key={attachment.id}
-                        className="group relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-soft)]"
+                        className="group relative overflow-hidden rounded-xl border border-emerald-300/30 bg-slate-900/70"
                       >
                         <button
                           type="button"
@@ -3532,13 +4615,13 @@ export default function ChatPage() {
                         <button
                           type="button"
                           onClick={() => handleRemovePendingImage(attachment.id)}
-                          className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-[11px] font-semibold text-white opacity-90 transition hover:bg-black"
+                          className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-[11px] font-semibold text-white transition hover:bg-black"
                           title="Remove image"
                           aria-label="Remove image"
                         >
                           X
                         </button>
-                        <div className="absolute bottom-0 left-0 right-0 truncate bg-black/50 px-1.5 py-1 text-[10px] text-white">
+                        <div className="absolute bottom-0 left-0 right-0 truncate bg-black/55 px-1.5 py-1 text-[10px] text-white">
                           {formatFileSize(attachment.file.size)}
                         </div>
                       </div>
@@ -3549,12 +4632,17 @@ export default function ChatPage() {
 
               <form
                 onSubmit={handleSubmit}
-                className="flex gap-3 rounded-2xl border border-[var(--border)]/90 bg-[var(--surface)]/95 p-2 shadow-[0_10px_26px_rgba(17,35,28,0.08)]"
+                className={`group relative overflow-hidden rounded-[1.65rem] border border-emerald-300/30 bg-slate-950/80 p-2.5 shadow-[0_0_26px_rgba(16,185,129,0.13)] backdrop-blur-xl transition focus-within:border-emerald-300/60 focus-within:shadow-[0_0_32px_rgba(16,185,129,0.2)] ${
+                  messages.length === 0
+                    ? "animate-[idleComposerPulse_4.8s_ease-in-out_infinite]"
+                    : ""
+                }`}
               >
+                <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_8%_50%,rgba(20,184,166,0.14),transparent_46%)] opacity-60 transition-opacity duration-300 group-focus-within:animate-[composerGlow_2.8s_ease-in-out_infinite]" />
                 {voiceInputState === "recording" || voiceInputState === "processing" ? (
-                  <div className="flex w-full items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 shadow-[0_8px_20px_rgba(17,35,28,0.06)]">
-                    <div className="inline-flex items-center gap-2 text-sm font-medium text-[var(--danger-text)]">
-                      <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--danger-text)]" />
+                  <div className="relative z-10 flex w-full items-center gap-3 rounded-2xl border border-emerald-300/30 bg-slate-900/80 px-4 py-3">
+                    <div className="inline-flex items-center gap-2 text-sm font-medium text-red-300">
+                      <span className="h-2 w-2 animate-pulse rounded-full bg-red-300" />
                       {formatRecordingTimer(recordingSeconds)}
                     </div>
                     <div className="min-w-0 flex-1">
@@ -3566,7 +4654,7 @@ export default function ChatPage() {
                         <button
                           type="button"
                           onClick={handleCancelVoiceInput}
-                          className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] text-sm font-semibold text-[var(--muted)] transition hover:text-[var(--primary)]"
+                          className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 text-sm font-semibold text-slate-300 transition hover:text-slate-100"
                           title="Cancel recording"
                           aria-label="Cancel recording"
                         >
@@ -3575,7 +4663,7 @@ export default function ChatPage() {
                         <button
                           type="button"
                           onClick={handleStopVoiceRecording}
-                          className="inline-flex h-10 items-center justify-center rounded-xl border border-red-300 bg-red-50 px-4 text-xs font-semibold text-red-600 transition hover:opacity-90"
+                          className="inline-flex h-10 items-center justify-center rounded-xl border border-red-300/50 bg-red-500/15 px-4 text-xs font-semibold text-red-200 transition hover:bg-red-500/25"
                           title="Stop and transcribe"
                           aria-label="Stop and transcribe"
                         >
@@ -3583,37 +4671,61 @@ export default function ChatPage() {
                         </button>
                       </>
                     ) : (
-                      <span className="h-5 w-5 animate-spin rounded-full border-2 border-[var(--border)] border-t-[var(--primary)]" />
+                      <span className="h-5 w-5 animate-spin rounded-full border-2 border-slate-600 border-t-emerald-300" />
                     )}
                   </div>
                 ) : (
-                  <>
+                  <div className="relative z-10 flex items-end gap-2">
                     <button
                       type="button"
                       onClick={handleOpenImagePicker}
-                      disabled={loading || creatingConversation}
+                      disabled={loading || creatingConversation || !hasChatAccess}
                       aria-label="Upload image"
                       title="Upload image"
-                      className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-sm font-semibold text-[var(--muted)] transition hover:text-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-60"
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-base text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       +
                     </button>
-                    <input
-                      type="text"
+
+                    <textarea
+                      ref={composerRef}
+                      rows={1}
+                      disabled={!hasChatAccess}
                       value={input}
                       onChange={(event) => setInput(event.target.value)}
-                      placeholder="Type your message..."
-                      className="input-base flex-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-[15px] leading-6 shadow-[0_6px_16px_rgba(17,35,28,0.05)] transition focus:border-[var(--accent)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-soft)]"
+                      onKeyDown={handleComposerKeyDown}
+                      placeholder="Message Echo..."
+                      className="max-h-[180px] min-h-[44px] flex-1 resize-none bg-transparent px-2 py-2 text-[15px] leading-6 text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
                     />
+
+                    <button
+                      ref={modelSelectorButtonRef}
+                      type="button"
+                      data-model-selector-button
+                      disabled={!hasChatAccess}
+                      onClick={(event) => {
+                        const anchorRect = event.currentTarget.getBoundingClientRect();
+                        setIsModelSelectorOpen((previous) => {
+                          const isOpening = !previous;
+                          setModelSelectorAnchorRect(isOpening ? anchorRect : null);
+                          return isOpening;
+                        });
+                      }}
+                      className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/85 px-2 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100"
+                      title="Select model"
+                    >
+                      <ModelBadge label={selectedModelOption.badgeLabel} />
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => {
                         void handleStartVoiceRecording();
                       }}
-                      disabled={loading || creatingConversation}
+                      disabled={loading || creatingConversation || !hasChatAccess}
                       aria-label="Start voice recording"
                       title="Start voice recording"
-                      className="inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-sm text-[var(--muted)] transition hover:text-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-60"
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <MicIcon />
                     </button>
@@ -3622,113 +4734,405 @@ export default function ChatPage() {
                       disabled={
                         loading ||
                         creatingConversation ||
+                        !hasChatAccess ||
                         (input.trim().length === 0 &&
                           pendingImageAttachments.length === 0) ||
                         voiceInputState !== "idle"
                       }
-                      className="btn-primary h-12 min-w-[102px] rounded-2xl px-6 py-3 text-sm font-semibold shadow-[0_11px_26px_rgba(27,68,47,0.28)] transition disabled:cursor-not-allowed disabled:opacity-70"
+                      className="inline-flex h-11 items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-4 text-sm font-semibold text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.24)] transition hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      {loading ? "Sending..." : "Send"}
+                      {loading ? "..." : "Send"}
                     </button>
-                  </>
+                  </div>
                 )}
               </form>
             </div>
           </div>
         </div>
 
-        <aside
-          className={`absolute inset-y-0 right-0 z-40 flex w-80 max-w-[92vw] flex-col border-l border-[var(--border)] bg-[var(--surface-soft)] shadow-[var(--shadow-card)] transition-transform duration-300 ${
-            isUserPanelOpen ? "translate-x-0" : "translate-x-full"
-          }`}
-        >
-          <div className="flex items-center justify-between border-b border-[var(--border)] p-4">
-            <div>
-              <p className="text-sm font-semibold text-[var(--primary)]">User Panel</p>
-              <p className="mt-1 text-xs text-[var(--muted)]">
-                Account and quick settings
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIsUserPanelOpen(false)}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border)] text-xs text-[var(--muted)] transition hover:bg-[var(--surface)]"
-              title="Close panel"
-            >
-              X
-            </button>
-          </div>
-
-          <div className="space-y-3 overflow-y-auto p-4">
-            <article className="app-card rounded-xl p-4">
-              <p className="text-xs uppercase tracking-[0.14em] text-[var(--muted)]">Email</p>
-              <p className="mt-1 truncate text-sm font-semibold text-[var(--primary)]">
-                {userEmail ?? "-"}
-              </p>
-            </article>
-
-            <article className="app-card rounded-xl p-4">
-              <p className="text-xs uppercase tracking-[0.14em] text-[var(--muted)]">Credits</p>
-              <p className="mt-1 text-2xl font-semibold text-[var(--primary)]">{credits ?? 0}</p>
-            </article>
-
-            <article className="app-card rounded-xl p-4">
-              <p className="text-xs uppercase tracking-[0.14em] text-[var(--muted)]">Plan</p>
-              <p className="mt-1 text-sm font-semibold text-[var(--primary)]">
-                {subscriptionName ?? "-"}
-              </p>
-              <p className="mt-1 text-xs text-[var(--muted)]">
-                Status: {subscriptionStatus ?? "-"}
-              </p>
-            </article>
-
-            <article className="app-card rounded-xl p-4">
-              <p className="text-xs uppercase tracking-[0.14em] text-[var(--muted)]">
-                Quick Settings
-              </p>
-              <div className="mt-3 space-y-2 text-sm text-[var(--foreground)]">
-                <p className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
-                  Context memory:{" "}
-                  <span className="font-medium">
-                    {contextMemoryEnabled === null
-                      ? "-"
-                      : contextMemoryEnabled
-                        ? "On"
-                        : "Off"}
-                  </span>
-                </p>
-                <p className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
-                  Auto-title generation:{" "}
-                  <span className="font-medium">
-                    {autoTitleEnabled === null
-                      ? "-"
-                      : autoTitleEnabled
-                        ? "On"
-                        : "Off"}
-                  </span>
-                </p>
-              </div>
-            </article>
-
-            <Link
-              href="/dashboard"
-              onClick={() => setIsUserPanelOpen(false)}
-              className="btn-primary inline-flex w-full justify-center rounded-lg px-3 py-2 text-sm font-medium transition"
-            >
-              Back to Dashboard
-            </Link>
-            <Link
-              href="/settings"
-              onClick={() => setIsUserPanelOpen(false)}
-              className="btn-secondary inline-flex w-full justify-center rounded-lg px-3 py-2 text-sm font-medium transition"
-            >
-              Settings
-            </Link>
-          </div>
-        </aside>
       </section>
 
+      <button
+        type="button"
+        onClick={() => {
+          setIsSidebarCollapsed(false);
+          setMobileSidebarOpen(true);
+        }}
+        className="fixed left-4 top-4 z-[10064] inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-400/35 bg-slate-950/85 text-emerald-100 transition hover:border-emerald-300/60 lg:hidden"
+        title="Open sidebar"
+        aria-label="Open sidebar"
+      >
+        <SidebarToggleIcon collapsed />
+      </button>
+
+      {isCheckoutSuccessModalOpen && (
+        <div
+          className="fixed inset-0 z-[10071] bg-black/65 backdrop-blur-[2px]"
+          onClick={() => setIsCheckoutSuccessModalOpen(false)}
+        >
+          <div className="flex min-h-full items-center justify-center p-4">
+            <div
+              className="w-full max-w-xl rounded-3xl border border-emerald-300/35 bg-slate-950/94 p-5 shadow-[0_0_44px_rgba(16,185,129,0.2)] backdrop-blur-xl animate-[profilePanelIn_220ms_cubic-bezier(0.22,1,0.36,1)] sm:p-6"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-100/80">
+                Payment confirmed
+              </p>
+              <h3 className="mt-2 text-xl font-semibold text-slate-100">
+                Subscription activated
+              </h3>
+              <p className="mt-2 text-sm text-slate-300">
+                Your Stripe subscription is now active.
+              </p>
+
+              <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2">
+                  <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">Plan</p>
+                  <p className="mt-1 text-sm font-medium text-slate-100">
+                    {subscriptionName ?? "-"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2">
+                  <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                    Amount paid
+                  </p>
+                  <p className="mt-1 text-sm font-medium text-slate-100">
+                    {formatPlanPrice(subscriptionPriceCents, subscriptionCurrency)}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2">
+                  <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                    Start date
+                  </p>
+                  <p className="mt-1 text-sm font-medium text-slate-100">
+                    {formatMessageTimestamp(subscriptionPeriodStart) || "-"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2">
+                  <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                    Next renewal
+                  </p>
+                  <p className="mt-1 text-sm font-medium text-slate-100">
+                    {formatMessageTimestamp(subscriptionRenewalDate) || "-"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-5 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setIsCheckoutSuccessModalOpen(false)}
+                  className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-4 py-2 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/30"
+                >
+                  Continue
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isSettingsModalOpen && (
+        <div
+          className="fixed inset-0 z-[10072] bg-black/60 backdrop-blur-[2px]"
+          onClick={closeSettingsLightbox}
+        >
+          <div className="flex min-h-full items-center justify-center p-4">
+            <div
+              className="w-full max-w-3xl rounded-3xl border border-emerald-300/30 bg-slate-950/92 p-4 shadow-[0_0_48px_rgba(16,185,129,0.22)] backdrop-blur-xl animate-[profilePanelIn_220ms_cubic-bezier(0.22,1,0.36,1)] sm:p-6"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-lg font-semibold text-slate-100">Settings</p>
+                  <p className="mt-1 text-sm text-slate-400">{accountDisplayName}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeSettingsLightbox}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 text-xs text-slate-300 transition hover:text-slate-100"
+                  title="Close settings"
+                >
+                  X
+                </button>
+              </div>
+
+              <div className="mt-5 grid gap-4">
+                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4">
+                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-100/80">
+                    Account
+                  </p>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2">
+                      <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                        Remaining credits
+                      </p>
+                      <p className="mt-1 text-sm font-medium text-slate-100">
+                        {credits ?? 0}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2">
+                      <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                        Subscription
+                      </p>
+                      <p className="mt-1 text-sm font-medium text-slate-100">
+                        {subscriptionName ?? "-"}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2">
+                      <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                        Next renewal
+                      </p>
+                      <p className="mt-1 text-sm font-medium text-slate-100">
+                        {formatMessageTimestamp(subscriptionRenewalDate) || "-"}
+                      </p>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Status: {subscriptionStatus ?? "-"}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2">
+                      <label
+                        htmlFor="account-language"
+                        className="text-[11px] uppercase tracking-[0.12em] text-slate-500"
+                      >
+                        Language
+                      </label>
+                      <select
+                        id="account-language"
+                        value={defaultLanguage}
+                        onChange={(event) => {
+                          void handleLanguageChange(event.target.value);
+                        }}
+                        disabled={updatingLanguage}
+                        className="input-base mt-1 w-full rounded-lg px-2 py-1.5 text-sm disabled:opacity-60"
+                      >
+                        {LANGUAGE_OPTIONS.map((option) => (
+                          <option key={option} value={option}>
+                            {option}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4">
+                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-100/80">
+                    Manage
+                  </p>
+                  <p className="mt-2 text-sm text-slate-400">
+                    Open full account management for identity, security, and billing.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={openManageAccountLightbox}
+                      className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25"
+                    >
+                      Manage Account
+                    </button>
+                    {!hasActiveSubscription && (
+                      <button
+                        type="button"
+                        onClick={goToPricingPage}
+                        className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100"
+                      >
+                        View Plans
+                      </button>
+                    )}
+                  </div>
+                </section>
+
+                {settingsStatusMessage && (
+                  <p className="rounded-xl border border-emerald-300/35 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-100">
+                    {settingsStatusMessage}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isManageAccountModalOpen && (
+        <div
+          className="fixed inset-0 z-[10080] bg-black/70 backdrop-blur-[3px]"
+          onClick={closeManageAccountLightbox}
+        >
+          <div className="flex min-h-full items-center justify-center p-4">
+            <div
+              className="w-full max-w-4xl rounded-3xl border border-emerald-300/30 bg-slate-950/94 p-4 shadow-[0_0_56px_rgba(16,185,129,0.2)] backdrop-blur-xl animate-[profilePanelIn_220ms_cubic-bezier(0.22,1,0.36,1)] sm:p-6"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xl font-semibold text-slate-100">Manage Account</p>
+                  <p className="mt-1 text-sm text-slate-400">
+                    Update your profile, credentials, and subscription.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeManageAccountLightbox}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 text-xs text-slate-300 transition hover:text-slate-100"
+                  title="Close"
+                >
+                  X
+                </button>
+              </div>
+
+              <div className="mt-5 grid gap-4">
+                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4">
+                  <label className="text-sm font-medium text-slate-100">Change name</label>
+                  <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                    <input
+                      value={manageName}
+                      onChange={(event) => setManageName(event.target.value)}
+                      placeholder="Your name"
+                      className="input-base flex-1 rounded-xl px-3 py-2 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleSaveDisplayName();
+                      }}
+                      disabled={savingManageName}
+                      className="rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                    >
+                      {savingManageName ? "Saving..." : "Save"}
+                    </button>
+                  </div>
+                </section>
+
+                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4">
+                  <label className="text-sm font-medium text-slate-100">Change email</label>
+                  <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                    <input
+                      value={manageEmail}
+                      onChange={(event) => setManageEmail(event.target.value)}
+                      placeholder="name@example.com"
+                      className="input-base flex-1 rounded-xl px-3 py-2 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleSaveEmail();
+                      }}
+                      disabled={savingManageEmail}
+                      className="rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                    >
+                      {savingManageEmail ? "Saving..." : "Save"}
+                    </button>
+                  </div>
+                </section>
+
+                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4">
+                  <label className="text-sm font-medium text-slate-100">Change password</label>
+                  <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                    <input
+                      type="password"
+                      value={managePassword}
+                      onChange={(event) => setManagePassword(event.target.value)}
+                      placeholder="New password (min 8 chars)"
+                      className="input-base flex-1 rounded-xl px-3 py-2 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleSavePassword();
+                      }}
+                      disabled={savingManagePassword}
+                      className="rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                    >
+                      {savingManagePassword ? "Saving..." : "Update"}
+                    </button>
+                  </div>
+                </section>
+
+                <section className="rounded-2xl border border-red-300/35 bg-red-500/10 p-4">
+                  <p className="text-sm font-medium text-red-200">Cancel Stripe subscription</p>
+                  <p className="mt-1 text-xs text-red-200/80">
+                    {cancelAtPeriodEnd
+                      ? `Cancellation already scheduled. You keep access until ${
+                          formatMessageTimestamp(subscriptionRenewalDate) || "the period end"
+                        }.`
+                      : `When canceled, your access stays active until ${
+                          formatMessageTimestamp(subscriptionRenewalDate) || "the end of the current period"
+                        }.`}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleCancelStripeSubscription();
+                    }}
+                    disabled={cancelingSubscription || cancelAtPeriodEnd}
+                    className="mt-3 rounded-xl border border-red-300/45 bg-red-500/20 px-4 py-2 text-sm font-medium text-red-100 transition hover:bg-red-500/30 disabled:opacity-60"
+                  >
+                    {cancelingSubscription
+                      ? "Processing..."
+                      : cancelAtPeriodEnd
+                        ? "Cancellation scheduled"
+                        : "Cancel subscription"}
+                  </button>
+                </section>
+
+                {manageStatusMessage && (
+                  <p className="rounded-xl border border-emerald-300/35 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-100">
+                    {manageStatusMessage}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <style jsx global>{`
+        .chat-theme-root[data-chat-theme="dark"] {
+          --chat-bg: #04070f;
+          --chat-bg-soft: #050912;
+          --chat-sidebar-bg: rgba(6, 11, 22, 0.95);
+          --chat-fg: #e2e8f0;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] {
+          --chat-bg: #f3f7fd;
+          --chat-bg-soft: #ecf2fb;
+          --chat-sidebar-bg: rgba(255, 255, 255, 0.94);
+          --chat-fg: #0f172a;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] .text-slate-100,
+        .chat-theme-root[data-chat-theme="light"] .text-slate-200,
+        .chat-theme-root[data-chat-theme="light"] .text-slate-300 {
+          color: #0f172a !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] .text-slate-400,
+        .chat-theme-root[data-chat-theme="light"] .text-slate-500 {
+          color: #475569 !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] .text-emerald-50,
+        .chat-theme-root[data-chat-theme="light"] .text-emerald-100 {
+          color: #065f46 !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] [class*="bg-slate-950"],
+        .chat-theme-root[data-chat-theme="light"] [class*="bg-slate-900"],
+        .chat-theme-root[data-chat-theme="light"] [class*="bg-slate-800"] {
+          background-color: rgba(255, 255, 255, 0.9) !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] [class*="border-slate-7"],
+        .chat-theme-root[data-chat-theme="light"] [class*="border-slate-8"] {
+          border-color: rgba(15, 23, 42, 0.16) !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] [class*="shadow-["] {
+          box-shadow: 0 10px 26px rgba(15, 23, 42, 0.09) !important;
+        }
+
         @keyframes chatMessageIn {
           from {
             opacity: 0;
@@ -3749,6 +5153,41 @@ export default function ChatPage() {
           50% {
             opacity: 1;
             transform: translateY(-2px);
+          }
+        }
+
+        @keyframes composerGlow {
+          0%,
+          100% {
+            opacity: 0.45;
+            transform: scale(1);
+          }
+          50% {
+            opacity: 0.75;
+            transform: scale(1.01);
+          }
+        }
+
+        @keyframes idleComposerPulse {
+          0%,
+          100% {
+            box-shadow: 0 0 22px rgba(16, 185, 129, 0.12);
+            border-color: rgba(110, 231, 183, 0.28);
+          }
+          50% {
+            box-shadow: 0 0 34px rgba(20, 184, 166, 0.22);
+            border-color: rgba(110, 231, 183, 0.45);
+          }
+        }
+
+        @keyframes profilePanelIn {
+          from {
+            opacity: 0;
+            transform: translateY(8px) scale(0.98);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0) scale(1);
           }
         }
       `}</style>
