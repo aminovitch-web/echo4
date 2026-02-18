@@ -42,10 +42,15 @@ export type ActivePlan = {
 
 export type MessageAccessDecision = {
   allowed: boolean;
-  reason: "active_subscription" | "trial" | "trial_exhausted";
+  reason:
+    | "active_subscription"
+    | "subscription_credits_exhausted"
+    | "trial"
+    | "trial_exhausted";
   activePlan: ActivePlan | null;
   trialMessagesUsed: number;
   trialMessagesRemaining: number;
+  creditsRemaining: number | null;
   enforcedModel: typeof TRIAL_CHAT_MODEL | null;
 };
 
@@ -65,6 +70,11 @@ const extractSubscriptionPlan = (
 
 const normalizeCount = (value: number | null) =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+
+const normalizeNonNegativeCount = (value: number | null) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.floor(value)
+    : 0;
 
 const isMissingRelationError = (error: unknown) => {
   if (!error || typeof error !== "object") {
@@ -202,24 +212,123 @@ export const getTrialMessagesUsed = async (userId: string) => {
   return normalizeCount(count ?? 0);
 };
 
+const getUserCredits = async (userId: string) => {
+  const adminClient = getSupabaseAdminClient();
+  const { data, error } = await adminClient
+    .from("profiles")
+    .select("credits")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  const credits = data && typeof data.credits === "number" ? data.credits : null;
+  return normalizeNonNegativeCount(credits);
+};
+
+export const consumeSubscriptionCredit = async (
+  userId: string,
+  amount = 1
+): Promise<number | null> => {
+  if (!Number.isInteger(amount) || amount <= 0) {
+    throw new Error("Credit amount must be a positive integer.");
+  }
+
+  await ensureUserBootstrap(userId, null);
+  const adminClient = getSupabaseAdminClient();
+  const MAX_RETRIES = 5;
+
+  for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+    const { data: profileRow, error: profileError } = await adminClient
+      .from("profiles")
+      .select("credits")
+      .eq("id", userId)
+      .maybeSingle();
+
+    if (profileError) {
+      throw profileError;
+    }
+
+    const currentCredits = normalizeNonNegativeCount(
+      profileRow && typeof profileRow.credits === "number" ? profileRow.credits : null
+    );
+
+    if (currentCredits < amount) {
+      return null;
+    }
+
+    const nextCredits = currentCredits - amount;
+    const { data: updatedRows, error: updateError } = await adminClient
+      .from("profiles")
+      .update({ credits: nextCredits })
+      .eq("id", userId)
+      .eq("credits", currentCredits)
+      .select("credits")
+      .limit(1);
+
+    if (updateError) {
+      throw updateError;
+    }
+
+    const updatedRow = Array.isArray(updatedRows) ? updatedRows[0] : null;
+    if (updatedRow && typeof updatedRow.credits === "number") {
+      return normalizeNonNegativeCount(updatedRow.credits);
+    }
+  }
+
+  throw new Error("Failed to consume subscription credit due to concurrent updates.");
+};
+
 export const canUserSendMessage = async (
   userId: string
 ): Promise<MessageAccessDecision> => {
   const activePlan = await getUserActivePlan(userId);
 
   if (activePlan) {
+    const creditsRemaining = await getUserCredits(userId);
+
+    if (creditsRemaining > 0) {
+      return {
+        allowed: true,
+        reason: "active_subscription",
+        activePlan,
+        trialMessagesUsed: 0,
+        trialMessagesRemaining: 0,
+        creditsRemaining,
+        enforcedModel: null,
+      };
+    }
+
     return {
-      allowed: true,
-      reason: "active_subscription",
+      allowed: false,
+      reason: "subscription_credits_exhausted",
       activePlan,
       trialMessagesUsed: 0,
       trialMessagesRemaining: 0,
+      creditsRemaining,
       enforcedModel: null,
     };
   }
 
-  const trialMessagesUsed = await getTrialMessagesUsed(userId);
-  const trialMessagesRemaining = Math.max(FREE_TRIAL_MESSAGE_LIMIT - trialMessagesUsed, 0);
+  const trialMessagesUsedByUserMessages = await getTrialMessagesUsed(userId);
+  const trialMessagesRemainingByUserMessages = Math.max(
+    FREE_TRIAL_MESSAGE_LIMIT - trialMessagesUsedByUserMessages,
+    0
+  );
+  const trialCreditsRemaining = Math.min(
+    await getUserCredits(userId),
+    FREE_TRIAL_MESSAGE_LIMIT
+  );
+  const trialMessagesRemaining = Math.min(
+    trialMessagesRemainingByUserMessages,
+    trialCreditsRemaining
+  );
+  const trialMessagesUsed = Math.max(
+    FREE_TRIAL_MESSAGE_LIMIT - trialMessagesRemaining,
+    0
+  );
 
   if (trialMessagesRemaining > 0) {
     return {
@@ -228,6 +337,7 @@ export const canUserSendMessage = async (
       activePlan: null,
       trialMessagesUsed,
       trialMessagesRemaining,
+      creditsRemaining: trialMessagesRemaining,
       enforcedModel: TRIAL_CHAT_MODEL,
     };
   }
@@ -238,6 +348,7 @@ export const canUserSendMessage = async (
     activePlan: null,
     trialMessagesUsed,
     trialMessagesRemaining,
+    creditsRemaining: trialMessagesRemaining,
     enforcedModel: TRIAL_CHAT_MODEL,
   };
 };

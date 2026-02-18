@@ -23,15 +23,70 @@ type ActiveSubscriptionRow = {
   status: string | null;
 };
 
-const getBaseUrl = (request: Request) => {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL;
-  const origin = request.headers.get("origin") || appUrl;
+const DEV_ALLOWED_ORIGINS = [
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+  "http://localhost:3001",
+  "http://127.0.0.1:3001",
+];
 
-  if (!origin) {
+const toOrigin = (value: string | null | undefined) => {
+  if (!value) {
     return null;
   }
 
-  return origin.replace(/\/$/, "");
+  try {
+    return new URL(value).origin;
+  } catch {
+    return null;
+  }
+};
+
+const getAllowedCheckoutOrigins = () => {
+  const configuredValues = [
+    process.env.CHECKOUT_ALLOWED_ORIGINS ?? "",
+    process.env.NEXT_PUBLIC_APP_URL ?? "",
+    process.env.APP_URL ?? "",
+  ]
+    .join(",")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+
+  const allowedOrigins = new Set<string>();
+
+  for (const value of configuredValues) {
+    const origin = toOrigin(value);
+    if (origin) {
+      allowedOrigins.add(origin);
+    }
+  }
+
+  if (process.env.NODE_ENV !== "production") {
+    for (const origin of DEV_ALLOWED_ORIGINS) {
+      allowedOrigins.add(origin);
+    }
+  }
+
+  return allowedOrigins;
+};
+
+const resolveTrustedCheckoutBaseUrl = (request: Request) => {
+  const allowedOrigins = getAllowedCheckoutOrigins();
+  const requestOrigin = toOrigin(request.headers.get("origin"));
+
+  if (requestOrigin && allowedOrigins.has(requestOrigin)) {
+    return requestOrigin;
+  }
+
+  const fallbackOrigin = toOrigin(
+    process.env.NEXT_PUBLIC_APP_URL ?? process.env.APP_URL ?? null
+  );
+  if (fallbackOrigin && allowedOrigins.has(fallbackOrigin)) {
+    return fallbackOrigin;
+  }
+
+  return null;
 };
 
 export async function POST(request: Request) {
@@ -140,11 +195,14 @@ export async function POST(request: Request) {
       stripeCustomerId = customer.id;
     }
 
-    const baseUrl = getBaseUrl(request);
+    const baseUrl = resolveTrustedCheckoutBaseUrl(request);
     if (!baseUrl) {
       return NextResponse.json(
-        { error: "Missing app URL configuration." },
-        { status: 500 }
+        {
+          error:
+            "Untrusted checkout origin. Configure NEXT_PUBLIC_APP_URL and CHECKOUT_ALLOWED_ORIGINS.",
+        },
+        { status: 400 }
       );
     }
 

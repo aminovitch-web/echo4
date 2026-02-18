@@ -24,6 +24,20 @@ type PlanDetails = {
   currency: string | null;
 };
 
+type WebhookEventStatus = "processing" | "processed" | "failed";
+
+type WebhookEventRow = {
+  event_id: string;
+  status: WebhookEventStatus;
+  attempt_count: number | null;
+  updated_at: string | null;
+};
+
+type StripeWebhookClaimResult = "claimed" | "already_processed" | "in_progress";
+
+const STRIPE_WEBHOOK_PROCESSING_STALE_MS = 10 * 60 * 1000;
+const MAX_WEBHOOK_ERROR_MESSAGE_LENGTH = 1500;
+
 const toIsoFromUnix = (value: number | null | undefined) => {
   if (typeof value !== "number" || Number.isNaN(value)) {
     return null;
@@ -47,6 +61,21 @@ const getStripeObjectId = (value: unknown) => {
 
   const nestedId = "id" in value ? (value as { id?: unknown }).id : null;
   return getStringValue(nestedId);
+};
+
+const truncateErrorMessage = (message: string) =>
+  message.slice(0, MAX_WEBHOOK_ERROR_MESSAGE_LENGTH);
+
+const getWebhookErrorMessage = (error: unknown) => {
+  if (error instanceof Error && error.message.trim().length > 0) {
+    return truncateErrorMessage(error.message.trim());
+  }
+
+  if (typeof error === "string" && error.trim().length > 0) {
+    return truncateErrorMessage(error.trim());
+  }
+
+  return "Unknown webhook processing failure.";
 };
 
 const getPriceIdFromSubscription = (subscription: Stripe.Subscription) => {
@@ -156,6 +185,127 @@ const getUserAndPlanByStripeSubscriptionId = async (stripeSubscriptionId: string
     userId: typeof data.user_id === "string" ? data.user_id : null,
     planId: typeof data.plan_id === "string" ? data.plan_id : null,
   };
+};
+
+const claimStripeWebhookEvent = async (
+  event: Stripe.Event
+): Promise<StripeWebhookClaimResult> => {
+  const adminClient = getSupabaseAdminClient();
+  const nowIso = new Date().toISOString();
+
+  const { error: insertError } = await adminClient
+    .from("stripe_webhook_events")
+    .insert({
+      event_id: event.id,
+      event_type: event.type,
+      status: "processing",
+      attempt_count: 1,
+      updated_at: nowIso,
+      last_error: null,
+      processed_at: null,
+    });
+
+  if (!insertError) {
+    return "claimed";
+  }
+
+  if (insertError.code !== "23505") {
+    throw insertError;
+  }
+
+  const { data: existingRow, error: existingError } = await adminClient
+    .from("stripe_webhook_events")
+    .select("event_id, status, attempt_count, updated_at")
+    .eq("event_id", event.id)
+    .maybeSingle();
+
+  if (existingError) {
+    throw existingError;
+  }
+
+  if (!existingRow) {
+    throw new Error("Stripe webhook idempotency row not found after conflict.");
+  }
+
+  const existing = existingRow as WebhookEventRow;
+  if (existing.status === "processed") {
+    return "already_processed";
+  }
+
+  const parsedUpdatedAt = existing.updated_at ? Date.parse(existing.updated_at) : Number.NaN;
+  const isStaleProcessing =
+    existing.status === "processing" &&
+    Number.isFinite(parsedUpdatedAt) &&
+    Date.now() - parsedUpdatedAt >= STRIPE_WEBHOOK_PROCESSING_STALE_MS;
+
+  if (existing.status === "failed" || isStaleProcessing) {
+    const nextAttemptCount =
+      typeof existing.attempt_count === "number" && existing.attempt_count > 0
+        ? existing.attempt_count + 1
+        : 1;
+
+    const { data: reacquireRows, error: reacquireError } = await adminClient
+      .from("stripe_webhook_events")
+      .update({
+        status: "processing",
+        event_type: event.type,
+        attempt_count: nextAttemptCount,
+        updated_at: nowIso,
+        last_error: null,
+      })
+      .eq("event_id", event.id)
+      .eq("status", existing.status)
+      .eq("updated_at", existing.updated_at)
+      .select("event_id")
+      .limit(1);
+
+    if (reacquireError) {
+      throw reacquireError;
+    }
+
+    if (Array.isArray(reacquireRows) && reacquireRows.length > 0) {
+      return "claimed";
+    }
+  }
+
+  return "in_progress";
+};
+
+const markStripeWebhookEventProcessed = async (event: Stripe.Event) => {
+  const adminClient = getSupabaseAdminClient();
+
+  const { error } = await adminClient
+    .from("stripe_webhook_events")
+    .update({
+      status: "processed",
+      event_type: event.type,
+      processed_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      last_error: null,
+    })
+    .eq("event_id", event.id);
+
+  if (error) {
+    throw error;
+  }
+};
+
+const markStripeWebhookEventFailed = async (event: Stripe.Event, error: unknown) => {
+  const adminClient = getSupabaseAdminClient();
+
+  const { error: updateError } = await adminClient
+    .from("stripe_webhook_events")
+    .update({
+      status: "failed",
+      event_type: event.type,
+      updated_at: new Date().toISOString(),
+      last_error: getWebhookErrorMessage(error),
+    })
+    .eq("event_id", event.id);
+
+  if (updateError) {
+    throw updateError;
+  }
 };
 
 const upsertUserSubscription = async ({
@@ -401,25 +551,48 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: message }, { status: 400 });
     }
 
-    switch (event.type) {
-      case "checkout.session.completed": {
-        await handleCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
-        break;
+    const claimResult = await claimStripeWebhookEvent(event);
+    if (claimResult === "already_processed") {
+      return NextResponse.json({ received: true, duplicate: true });
+    }
+
+    if (claimResult === "in_progress") {
+      return NextResponse.json(
+        { error: "Webhook event is already being processed." },
+        { status: 409 }
+      );
+    }
+
+    try {
+      switch (event.type) {
+        case "checkout.session.completed": {
+          await handleCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
+          break;
+        }
+        case "invoice.paid": {
+          await handleInvoicePaid(event.data.object as Stripe.Invoice);
+          break;
+        }
+        case "customer.subscription.updated": {
+          await handleSubscriptionUpdated(event.data.object as Stripe.Subscription);
+          break;
+        }
+        case "customer.subscription.deleted": {
+          await handleSubscriptionDeleted(event.data.object as Stripe.Subscription);
+          break;
+        }
+        default:
+          break;
       }
-      case "invoice.paid": {
-        await handleInvoicePaid(event.data.object as Stripe.Invoice);
-        break;
+
+      await markStripeWebhookEventProcessed(event);
+    } catch (processingError) {
+      try {
+        await markStripeWebhookEventFailed(event, processingError);
+      } catch (markFailedError) {
+        console.error("Failed to persist Stripe webhook failure state", markFailedError);
       }
-      case "customer.subscription.updated": {
-        await handleSubscriptionUpdated(event.data.object as Stripe.Subscription);
-        break;
-      }
-      case "customer.subscription.deleted": {
-        await handleSubscriptionDeleted(event.data.object as Stripe.Subscription);
-        break;
-      }
-      default:
-        break;
+      throw processingError;
     }
 
     return NextResponse.json({ received: true });

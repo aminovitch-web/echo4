@@ -22,6 +22,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       allowed: accessDecision.allowed,
       reason: accessDecision.reason,
+      credits_remaining: accessDecision.creditsRemaining,
       trial_messages_limit: FREE_TRIAL_MESSAGE_LIMIT,
       trial_messages_used: accessDecision.trialMessagesUsed,
       trial_messages_remaining: accessDecision.trialMessagesRemaining,

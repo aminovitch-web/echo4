@@ -1,6 +1,12 @@
 import OpenAI from "openai";
-import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
+import {
+  canUserSendMessage,
+  consumeSubscriptionCredit,
+  ensureUserBootstrap,
+  FREE_TRIAL_MESSAGE_LIMIT,
+} from "@/lib/server/billing";
+import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
 
 export const runtime = "nodejs";
 
@@ -33,34 +39,86 @@ const getReadableTranscriptionError = (error: unknown) => {
 };
 
 export async function POST(request: Request) {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   const openaiApiKey = process.env.OPENAI_API_KEY;
 
-  if (!openaiApiKey || !supabaseUrl || !supabaseAnonKey) {
+  if (!openaiApiKey) {
     return NextResponse.json(
       { error: "Server configuration error." },
       { status: 500 }
     );
   }
 
-  const authHeader = request.headers.get("authorization");
-  const accessToken = authHeader?.startsWith("Bearer ")
-    ? authHeader.slice(7).trim()
-    : null;
-
-  if (!accessToken) {
+  const { user } = await getAuthenticatedUserFromRequest(request);
+  if (!user) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
 
-  const authClient = createClient(supabaseUrl, supabaseAnonKey);
-  const {
-    data: { user },
-    error: userError,
-  } = await authClient.auth.getUser(accessToken);
+  try {
+    await ensureUserBootstrap(user.id, user.email ?? null);
+  } catch {
+    return NextResponse.json(
+      { error: "Failed to initialize user account." },
+      { status: 500 }
+    );
+  }
 
-  if (userError || !user) {
-    return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  let accessDecision: Awaited<ReturnType<typeof canUserSendMessage>>;
+
+  try {
+    accessDecision = await canUserSendMessage(user.id);
+  } catch {
+    return NextResponse.json(
+      { error: "Failed to evaluate access permissions." },
+      { status: 500 }
+    );
+  }
+
+  if (!accessDecision.allowed) {
+    return NextResponse.json(
+      {
+        error: "Upgrade to continue using GPT-4 voice transcription.",
+        paywall: true,
+        trial_messages_limit: FREE_TRIAL_MESSAGE_LIMIT,
+        trial_messages_used: accessDecision.trialMessagesUsed,
+        trial_messages_remaining: accessDecision.trialMessagesRemaining,
+      },
+      { status: 402 }
+    );
+  }
+
+  if (accessDecision.reason !== "active_subscription") {
+    return NextResponse.json(
+      {
+        error:
+          "Voice transcription is available on paid plans. Upgrade to continue.",
+        paywall: true,
+        trial_messages_limit: FREE_TRIAL_MESSAGE_LIMIT,
+        trial_messages_used: accessDecision.trialMessagesUsed,
+        trial_messages_remaining: accessDecision.trialMessagesRemaining,
+      },
+      { status: 402 }
+    );
+  }
+
+  let remainingCreditsAfterDebit: number | null = accessDecision.creditsRemaining;
+  try {
+    remainingCreditsAfterDebit = await consumeSubscriptionCredit(user.id, 1);
+  } catch {
+    return NextResponse.json(
+      { error: "Failed to consume subscription credits." },
+      { status: 500 }
+    );
+  }
+
+  if (remainingCreditsAfterDebit === null) {
+    return NextResponse.json(
+      {
+        error: "No credits remaining for this billing period.",
+        paywall: true,
+        credits_remaining: 0,
+      },
+      { status: 402 }
+    );
   }
 
   let formData: FormData;
@@ -118,6 +176,7 @@ export async function POST(request: Request) {
 
         return NextResponse.json({
           text: result.text?.trim() ?? "",
+          credits_remaining: remainingCreditsAfterDebit,
         });
       } catch (modelError) {
         lastError = modelError;

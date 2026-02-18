@@ -3,17 +3,32 @@ import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import {
   canUserSendMessage,
+  consumeSubscriptionCredit,
   ensureUserBootstrap,
   FREE_TRIAL_MESSAGE_LIMIT,
 } from "@/lib/server/billing";
+import {
+  loadChatMemoryContext,
+  maybeExtractMemoryCandidates,
+  maybeRefreshConversationSummary,
+  rebuildGlobalMemoryProfile,
+} from "@/lib/server/chat-memory";
+import {
+  buildChatSystemPrompts,
+  CHAT_GENERATION_TEMPERATURE,
+  CHAT_GENERATION_TOP_P,
+  parseSelectedModel,
+} from "@/lib/server/chat-prompt";
+import { consumeSharedRateLimit } from "@/lib/server/rate-limit";
 
 export const runtime = "nodejs";
 
 const REQUEST_LIMIT = 20;
 const WINDOW_MS = 60_000;
-const CONTEXT_CHAR_LIMIT = 6000;
+const CONTEXT_CHAR_LIMIT = 12_000;
+const RECENT_MESSAGES_LIMIT = 18;
 const USER_MESSAGE_CAP = 500;
-const MESSAGE_CHAR_LIMIT = 2000;
+const MESSAGE_CHAR_LIMIT = 15_000;
 const MAX_ATTACHMENTS = 10;
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 const ALLOWED_ATTACHMENT_MIME_TYPES = new Set([
@@ -22,15 +37,6 @@ const ALLOWED_ATTACHMENT_MIME_TYPES = new Set([
   "image/webp",
 ]);
 const DEFAULT_CONVERSATION_TITLE = "New chat";
-const CHAT_SYSTEM_PROMPT = [
-  "You are a direct, honest, and concise assistant.",
-  "Speak in natural, human language and prioritize clarity, accuracy, and usefulness.",
-  "Avoid filler, empty politeness, and unnecessary disclaimers.",
-  "Give clear, evidence-based reasoning and practical conclusions.",
-  "Acknowledge uncertainty or missing information when relevant.",
-  "Handle sensitive topics with fairness and nuance, while still being straightforward.",
-  "Follow safety and legal constraints: do not provide harmful, illegal, or abusive instructions.",
-].join(" ");
 const MAX_CONVERSATION_TITLE_LENGTH = 60;
 const TITLE_EARLY_MIN_MESSAGES = 2;
 const TITLE_EARLY_MAX_MESSAGES = 4;
@@ -46,7 +52,6 @@ const TITLE_MAX_SOURCE_MESSAGES = 40;
 const TITLE_SOURCE_CHAR_LIMIT = 10_000;
 const TITLE_CACHE_TTL_MS = 1000 * 60 * 60 * 6;
 const TITLE_ATTEMPT_COOLDOWN_MS = 1000 * 60 * 2;
-const rateLimitMap = new Map<string, { count: number; windowStart: number }>();
 
 type TitleMode = "early" | "deep";
 type TitleCacheEntry = {
@@ -71,9 +76,6 @@ type MessageAttachment = {
   type: "image";
   url: string;
 };
-
-type ChatModel = "gpt-4o-mini" | "gpt-4o" | "gpt-4.1";
-
 type OpenAiInputMessage =
   | {
       role: "system" | "user" | "assistant";
@@ -335,21 +337,6 @@ const parseMessageAttachments = (
 
   return { attachments: parsed, valid: true };
 };
-
-const CHAT_MODELS = new Set<ChatModel>(["gpt-4o-mini", "gpt-4o", "gpt-4.1"]);
-const DEFAULT_CHAT_MODEL: ChatModel = "gpt-4o-mini";
-
-const parseSelectedModel = (value: unknown): ChatModel => {
-  if (typeof value !== "string") {
-    return DEFAULT_CHAT_MODEL;
-  }
-
-  const normalized = value.trim().toLowerCase();
-  return CHAT_MODELS.has(normalized as ChatModel)
-    ? (normalized as ChatModel)
-    : DEFAULT_CHAT_MODEL;
-};
-
 export async function POST(request: Request) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -494,31 +481,12 @@ export async function POST(request: Request) {
 
   if (message.length > MESSAGE_CHAR_LIMIT) {
     return NextResponse.json(
-      { error: "Message must be 2000 characters or fewer." },
+      { error: `Message must be ${MESSAGE_CHAR_LIMIT} characters or fewer.` },
       { status: 400 }
     );
   }
 
   const userMessageContent = message;
-
-  const forwardedFor = request.headers.get("x-forwarded-for");
-  const ip = forwardedFor?.split(",")[0]?.trim() || "unknown";
-  const now = Date.now();
-  const entry = rateLimitMap.get(ip);
-
-  if (!entry || now - entry.windowStart >= WINDOW_MS) {
-    rateLimitMap.set(ip, { count: 1, windowStart: now });
-  } else {
-    if (entry.count >= REQUEST_LIMIT) {
-      return NextResponse.json(
-        { error: "Rate limit exceeded. Try again in a minute." },
-        { status: 429 }
-      );
-    }
-
-    entry.count += 1;
-    rateLimitMap.set(ip, entry);
-  }
 
   const authHeader = request.headers.get("authorization");
   const accessToken = authHeader?.startsWith("Bearer ")
@@ -537,6 +505,46 @@ export async function POST(request: Request) {
 
   if (userError || !user) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  }
+
+  let rateLimitDecision: Awaited<ReturnType<typeof consumeSharedRateLimit>>;
+  try {
+    rateLimitDecision = await consumeSharedRateLimit({
+      scope: "chat.post",
+      key: user.id,
+      limit: REQUEST_LIMIT,
+      windowSeconds: Math.floor(WINDOW_MS / 1000),
+    });
+  } catch {
+    return NextResponse.json(
+      { error: "Rate limiter unavailable. Try again shortly." },
+      { status: 503 }
+    );
+  }
+
+  if (!rateLimitDecision.allowed) {
+    const retryAfterSeconds = (() => {
+      if (!rateLimitDecision.resetAt) {
+        return Math.floor(WINDOW_MS / 1000);
+      }
+
+      const resetAtMs = Date.parse(rateLimitDecision.resetAt);
+      if (Number.isNaN(resetAtMs)) {
+        return Math.floor(WINDOW_MS / 1000);
+      }
+
+      return Math.max(1, Math.ceil((resetAtMs - Date.now()) / 1000));
+    })();
+
+    const response = NextResponse.json(
+      {
+        error: "Rate limit exceeded. Try again in a minute.",
+        retry_after_seconds: retryAfterSeconds,
+      },
+      { status: 429 }
+    );
+    response.headers.set("Retry-After", retryAfterSeconds.toString());
+    return response;
   }
 
   try {
@@ -574,6 +582,43 @@ export async function POST(request: Request) {
 
   if (accessDecision.enforcedModel) {
     selectedModel = accessDecision.enforcedModel;
+  }
+
+  let remainingCreditsAfterDebit = accessDecision.creditsRemaining ?? null;
+
+  if (
+    accessDecision.reason === "active_subscription" ||
+    accessDecision.reason === "trial"
+  ) {
+    try {
+      remainingCreditsAfterDebit = await consumeSubscriptionCredit(user.id, 1);
+    } catch {
+      return NextResponse.json(
+        { error: "Failed to consume subscription credits." },
+        { status: 500 }
+      );
+    }
+
+    if (remainingCreditsAfterDebit === null) {
+      const isTrial = accessDecision.reason === "trial";
+      return NextResponse.json(
+        {
+          error: isTrial
+            ? "Free trial exhausted."
+            : "No credits remaining for this billing period.",
+          paywall: true,
+          credits_remaining: 0,
+          ...(isTrial
+            ? {
+                trial_messages_limit: FREE_TRIAL_MESSAGE_LIMIT,
+                trial_messages_used: FREE_TRIAL_MESSAGE_LIMIT,
+                trial_messages_remaining: 0,
+              }
+            : {}),
+        },
+        { status: 402 }
+      );
+    }
   }
 
   const dbClient = createClient(supabaseUrl, supabaseAnonKey, {
@@ -822,11 +867,33 @@ export async function POST(request: Request) {
 
   const allMessagesAsc = [...allMessagesDesc].reverse();
 
+  let memoryContext = {
+    customInstructionsEnabled: false,
+    customInstructions: null as string | null,
+    globalMemoryEnabled: false,
+    conversationSummary: null as string | null,
+    globalMemoryProfile: null as string | null,
+  };
+
+  try {
+    memoryContext = await loadChatMemoryContext({
+      dbClient,
+      userId: user.id,
+      conversationId,
+    });
+  } catch (memoryContextError) {
+    console.error("Failed to load chat memory context:", memoryContextError);
+  }
+
   const selectedMessagesDesc: Array<{ role: "user" | "assistant"; content: string }> =
     [];
   let totalContextChars = 0;
 
   for (const historyMessage of allMessagesDesc) {
+    if (selectedMessagesDesc.length >= RECENT_MESSAGES_LIMIT) {
+      break;
+    }
+
     const contentLength = historyMessage.content.length;
     if (
       selectedMessagesDesc.length > 0 &&
@@ -872,10 +939,34 @@ export async function POST(request: Request) {
         };
 
   const openAiInput: OpenAiInputMessage[] = [
-    {
+    ...buildChatSystemPrompts().map((content) => ({
       role: "system" as const,
-      content: CHAT_SYSTEM_PROMPT,
-    },
+      content,
+    })),
+    ...(memoryContext.customInstructionsEnabled && memoryContext.customInstructions
+      ? [
+          {
+            role: "system" as const,
+            content: `Custom Instructions:\n${memoryContext.customInstructions}`,
+          },
+        ]
+      : []),
+    ...(memoryContext.globalMemoryEnabled && memoryContext.globalMemoryProfile
+      ? [
+          {
+            role: "system" as const,
+            content: `Global Memory Profile:\n${memoryContext.globalMemoryProfile}`,
+          },
+        ]
+      : []),
+    ...(memoryContext.conversationSummary
+      ? [
+          {
+            role: "system" as const,
+            content: `Conversation Summary (older context):\n${memoryContext.conversationSummary}`,
+          },
+        ]
+      : []),
     ...recentMessagesAsc,
     ...(hasNewUserMessage
       ? []
@@ -914,6 +1005,8 @@ export async function POST(request: Request) {
               {
                 model: selectedModel,
                 input: openAiInput,
+                temperature: CHAT_GENERATION_TEMPERATURE,
+                top_p: CHAT_GENERATION_TOP_P,
                 stream: true,
               },
               { signal: request.signal }
@@ -963,6 +1056,53 @@ export async function POST(request: Request) {
               ...allMessagesAsc,
               { role: "assistant", content: reply },
             ];
+
+            void (async () => {
+              try {
+                await maybeRefreshConversationSummary({
+                  dbClient,
+                  openai,
+                  userId: user.id,
+                  conversationId,
+                  model: selectedModel,
+                  messagesAsc: titleSourceMessages,
+                });
+              } catch (conversationSummaryError) {
+                console.error(
+                  "Conversation summary refresh error:",
+                  conversationSummaryError
+                );
+              }
+
+              try {
+                await maybeExtractMemoryCandidates({
+                  dbClient,
+                  openai,
+                  userId: user.id,
+                  conversationId,
+                  model: selectedModel,
+                  messagesAsc: titleSourceMessages,
+                  enabled: memoryContext.globalMemoryEnabled,
+                });
+              } catch (memoryCandidateError) {
+                console.error(
+                  "Memory candidate extraction error:",
+                  memoryCandidateError
+                );
+              }
+
+              try {
+                if (memoryContext.globalMemoryEnabled) {
+                  await rebuildGlobalMemoryProfile({
+                    dbClient,
+                    userId: user.id,
+                  });
+                }
+              } catch (memoryRebuildError) {
+                console.error("Global memory profile rebuild error:", memoryRebuildError);
+              }
+            })();
+
             const titleMessageCount = titleSourceMessages.length;
             const titleUserMessageCount = titleSourceMessages.filter(
               (conversationMessage) => conversationMessage.role === "user"
@@ -1132,17 +1272,14 @@ export async function POST(request: Request) {
               });
             }
 
-            const nextTrialMessagesRemaining =
-              accessDecision.reason === "trial"
-                ? Math.max(accessDecision.trialMessagesRemaining - 1, 0)
-                : null;
+            const nextRemainingCredits = remainingCreditsAfterDebit;
 
             pushEvent({
               type: "done",
               conversation_id: conversationId,
               credits_remaining:
-                typeof nextTrialMessagesRemaining === "number"
-                  ? nextTrialMessagesRemaining
+                typeof nextRemainingCredits === "number"
+                  ? nextRemainingCredits
                   : undefined,
               model: selectedModel,
             });
@@ -1166,3 +1303,4 @@ export async function POST(request: Request) {
     }
   );
 }
+

@@ -53,6 +53,9 @@ type Project = {
 type ProfileRow = {
   credits: number | null;
   default_language: string | null;
+  context_memory: boolean | null;
+  custom_instructions: string | null;
+  custom_instructions_enabled: boolean | null;
 };
 
 type SubscriptionPlanRow = {
@@ -94,19 +97,25 @@ type ChatStreamEvent =
       conversation_id?: string;
       credits_remaining?: number;
       model?: string;
+      assistant_message_id?: string;
+      edited_message_id?: string;
+      removed_message_count?: number;
     }
   | {
       type: "delta";
       text?: string;
+      assistant_message_id?: string;
     }
   | {
       type: "error";
       error?: string;
+      assistant_message_id?: string;
     };
 
 type ChatAccessResponse = {
   allowed?: boolean;
   reason?: string;
+  credits_remaining?: number;
   trial_messages_limit?: number;
   trial_messages_used?: number;
   trial_messages_remaining?: number;
@@ -137,6 +146,13 @@ type StripeSubscriptionStateResponse = {
 
 type PendingQueryAction = {
   checkoutSuccess: boolean;
+};
+
+type MemoryProfileResponse = {
+  profile_text?: string;
+  profile_updated_at?: string | null;
+  source_message_count?: number;
+  error?: string;
 };
 
 type DeleteConversationModalProps = {
@@ -486,6 +502,44 @@ function MicIcon() {
   );
 }
 
+function PencilIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true" className="h-3.5 w-3.5" fill="none">
+      <path
+        d="m13.9 3.1 3 3L7.6 15.4l-3.5.6.6-3.5 9.2-9.4Z"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.4"
+      />
+      <path d="m11.5 5.5 3 3" stroke="currentColor" strokeLinecap="round" strokeWidth="1.4" />
+    </svg>
+  );
+}
+
+function CopyConversationIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true" className="h-3.5 w-3.5" fill="none">
+      <rect
+        x="4.2"
+        y="3.8"
+        width="9.6"
+        height="12.2"
+        rx="2"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      <path
+        d="M8.4 2.6h5a2 2 0 0 1 2 2v9.5"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="1.4"
+      />
+      <path d="M6.7 7.3h4.8M6.7 10h4.8" stroke="currentColor" strokeLinecap="round" strokeWidth="1.3" />
+    </svg>
+  );
+}
+
 function MoonIcon() {
   return (
     <svg viewBox="0 0 20 20" aria-hidden="true" className="h-4 w-4" fill="none">
@@ -799,6 +853,7 @@ const VOICE_MIN_RECORDING_MS = 700;
 const CHAT_IMAGE_BUCKET = process.env.NEXT_PUBLIC_CHAT_IMAGE_BUCKET ?? "chat-images";
 const MAX_PENDING_IMAGES = 10;
 const MAX_CHAT_IMAGE_BYTES = 10 * 1024 * 1024;
+const CHAT_MESSAGE_CHAR_LIMIT = 15_000;
 const IMAGE_ATTACHMENT_MIME_TYPES = new Set([
   "image/png",
   "image/jpeg",
@@ -807,6 +862,8 @@ const IMAGE_ATTACHMENT_MIME_TYPES = new Set([
 const IMAGE_FILE_INPUT_ACCEPT = "image/png,image/jpeg,image/webp";
 const LANGUAGE_OPTIONS = ["English", "French", "Spanish", "German", "Arabic"];
 const ACTIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "past_due"]);
+const CUSTOM_INSTRUCTIONS_MAX_CHARS = 4_000;
+const MEMORY_PROFILE_TEXT_MAX_CHARS = 1_800;
 
 const parseTimestamp = (value: string | null | undefined) => {
   if (!value) {
@@ -929,6 +986,22 @@ const formatMessageTimestamp = (value: string | null | undefined) => {
   return parsedDate.toLocaleString();
 };
 
+const formatConversationExportTimestamp = (value: string | null | undefined) => {
+  const parsedDate = value ? new Date(value) : new Date();
+  if (Number.isNaN(parsedDate.getTime())) {
+    return "";
+  }
+
+  const year = parsedDate.getFullYear();
+  const month = String(parsedDate.getMonth() + 1).padStart(2, "0");
+  const day = String(parsedDate.getDate()).padStart(2, "0");
+  const hours = String(parsedDate.getHours()).padStart(2, "0");
+  const minutes = String(parsedDate.getMinutes()).padStart(2, "0");
+  const seconds = String(parsedDate.getSeconds()).padStart(2, "0");
+
+  return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
+};
+
 const formatPlanPrice = (
   priceCents: number | null | undefined,
   currency: string | null | undefined
@@ -949,6 +1022,57 @@ const formatPlanPrice = (
 
 const sanitizeFileName = (name: string) =>
   name.replace(/[^a-zA-Z0-9.\-_]/g, "-").replace(/-+/g, "-");
+
+const isMissingRelationError = (error: unknown) => {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+
+  const maybeError = error as {
+    code?: string;
+    message?: string;
+    details?: string | null;
+    hint?: string | null;
+  };
+
+  if (
+    maybeError.code === "42P01" ||
+    maybeError.code === "PGRST205" ||
+    maybeError.code === "42703"
+  ) {
+    return true;
+  }
+
+  const errorText = [
+    maybeError.message ?? "",
+    maybeError.details ?? "",
+    maybeError.hint ?? "",
+  ]
+    .join(" ")
+    .toLowerCase();
+
+  return (
+    (errorText.includes("relation") && errorText.includes("does not exist")) ||
+    (errorText.includes("could not find the table") &&
+      errorText.includes("schema cache")) ||
+    (errorText.includes("column") && errorText.includes("does not exist"))
+  );
+};
+
+const parseMemoryProfilePayload = (payload: MemoryProfileResponse | null) => {
+  const text =
+    typeof payload?.profile_text === "string"
+      ? payload.profile_text.slice(0, MEMORY_PROFILE_TEXT_MAX_CHARS)
+      : "";
+
+  const updatedAt =
+    typeof payload?.profile_updated_at === "string" ? payload.profile_updated_at : null;
+
+  return {
+    text,
+    updatedAt,
+  };
+};
 
 const parseChatStreamEvent = (line: string): ChatStreamEvent | null => {
   let parsed: unknown;
@@ -1018,10 +1142,19 @@ export default function ChatPage() {
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [userDisplayName, setUserDisplayName] = useState<string | null>(null);
   const [defaultLanguage, setDefaultLanguage] = useState("English");
+  const [globalMemoryEnabled, setGlobalMemoryEnabled] = useState(false);
+  const [customInstructionsEnabled, setCustomInstructionsEnabled] = useState(false);
+  const [customInstructions, setCustomInstructions] = useState("");
+  const [memoryProfileText, setMemoryProfileText] = useState("");
+  const [memoryProfileUpdatedAt, setMemoryProfileUpdatedAt] = useState<string | null>(null);
+  const [loadingMemoryItems, setLoadingMemoryItems] = useState(false);
   const [manageName, setManageName] = useState("");
   const [manageEmail, setManageEmail] = useState("");
   const [managePassword, setManagePassword] = useState("");
   const [updatingLanguage, setUpdatingLanguage] = useState(false);
+  const [savingMemoryPreferences, setSavingMemoryPreferences] = useState(false);
+  const [clearingGlobalMemory, setClearingGlobalMemory] = useState(false);
+  const [clearingConversationMemory, setClearingConversationMemory] = useState(false);
   const [savingManageName, setSavingManageName] = useState(false);
   const [savingManageEmail, setSavingManageEmail] = useState(false);
   const [savingManagePassword, setSavingManagePassword] = useState(false);
@@ -1037,6 +1170,10 @@ export default function ChatPage() {
     null
   );
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const [copiedConversation, setCopiedConversation] = useState(false);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editingMessageValue, setEditingMessageValue] = useState("");
+  const [regeneratingMessageId, setRegeneratingMessageId] = useState<string | null>(null);
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(
     null
   );
@@ -1215,6 +1352,69 @@ export default function ChatPage() {
   );
 
   const regularConversations = useMemo(() => unassignedConversations, [unassignedConversations]);
+  const lastAssistantMessageId = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index]?.role === "assistant") {
+        return messages[index].id;
+      }
+    }
+
+    return null;
+  }, [messages]);
+
+  const loadMemoryItems = useCallback(
+    async (accessTokenOverride?: string | null) => {
+      setLoadingMemoryItems(true);
+
+      try {
+        const {
+          data: { session },
+          error: sessionError,
+        } = await supabase.auth.getSession();
+
+        if (sessionError) {
+          throw new Error(sessionError.message);
+        }
+
+        if (!session) {
+          setMemoryProfileText("");
+          setMemoryProfileUpdatedAt(null);
+          return;
+        }
+
+        const accessToken = accessTokenOverride ?? session.access_token;
+        if (!accessToken) {
+          throw new Error("Missing access token.");
+        }
+
+        const response = await fetch("/api/memory/items", {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        });
+
+        const payload = (await response.json().catch(() => ({}))) as MemoryProfileResponse;
+
+        if (!response.ok) {
+          throw new Error(payload.error || "Failed to load memory profile.");
+        }
+
+        const parsed = parseMemoryProfilePayload(payload);
+        setMemoryProfileText(parsed.text);
+        setMemoryProfileUpdatedAt(parsed.updatedAt);
+      } catch (loadMemoryError) {
+        const messageText =
+          loadMemoryError instanceof Error
+            ? loadMemoryError.message
+            : "Failed to load memory profile.";
+        setError(messageText);
+      } finally {
+        setLoadingMemoryItems(false);
+      }
+    },
+    []
+  );
 
   const loadProfile = useCallback(async () => {
     const {
@@ -1239,6 +1439,11 @@ export default function ChatPage() {
       setUserEmail(null);
       setUserDisplayName(null);
       setDefaultLanguage("English");
+      setGlobalMemoryEnabled(false);
+      setCustomInstructionsEnabled(false);
+      setCustomInstructions("");
+      setMemoryProfileText("");
+      setMemoryProfileUpdatedAt(null);
       return;
     }
 
@@ -1252,7 +1457,9 @@ export default function ChatPage() {
     const [profileResult, subscriptionResult] = await Promise.all([
       supabase
         .from("profiles")
-        .select("credits, default_language")
+        .select(
+          "credits, default_language, context_memory, custom_instructions, custom_instructions_enabled"
+        )
         .eq("id", session.user.id)
         .maybeSingle(),
       supabase
@@ -1277,6 +1484,19 @@ export default function ChatPage() {
           profile.default_language.trim().length > 0
           ? profile.default_language
           : "English"
+      );
+      setGlobalMemoryEnabled(
+        typeof profile?.context_memory === "boolean" ? profile.context_memory : false
+      );
+      setCustomInstructionsEnabled(
+        typeof profile?.custom_instructions_enabled === "boolean"
+          ? profile.custom_instructions_enabled
+          : false
+      );
+      setCustomInstructions(
+        typeof profile?.custom_instructions === "string"
+          ? profile.custom_instructions.slice(0, CUSTOM_INSTRUCTIONS_MAX_CHARS)
+          : ""
       );
     }
 
@@ -1312,6 +1532,8 @@ export default function ChatPage() {
       setCancelAtPeriodEnd(false);
       return;
     }
+
+    await loadMemoryItems(session.access_token);
 
     try {
       const response = await fetch("/api/stripe/subscription", {
@@ -1350,7 +1572,7 @@ export default function ChatPage() {
           : "Failed to load Stripe subscription state.";
       setError((current) => current || messageText);
     }
-  }, []);
+  }, [loadMemoryItems]);
 
   const loadChatAccess = useCallback(async () => {
     const {
@@ -1395,7 +1617,9 @@ export default function ChatPage() {
           ? payload.trial_messages_remaining
           : null
       );
-      if (
+      if (typeof payload.credits_remaining === "number") {
+        setCredits(payload.credits_remaining);
+      } else if (
         payload.reason === "trial" &&
         typeof payload.trial_messages_remaining === "number"
       ) {
@@ -2112,6 +2336,21 @@ export default function ChatPage() {
   }, [pendingImageAttachments]);
 
   useEffect(() => {
+    if (!editingMessageId) {
+      return;
+    }
+
+    const editedMessageStillExists = messages.some(
+      (message) => message.id === editingMessageId
+    );
+
+    if (!editedMessageStillExists) {
+      setEditingMessageId(null);
+      setEditingMessageValue("");
+    }
+  }, [editingMessageId, messages]);
+
+  useEffect(() => {
     const handleWindowDragEnter = (event: globalThis.DragEvent) => {
       const dataTransferTypes = Array.from(event.dataTransfer?.types ?? []);
       if (!hasFilesInDataTransfer(dataTransferTypes)) {
@@ -2389,7 +2628,12 @@ export default function ChatPage() {
       }
 
       if (isSettingsModalOpen) {
-        if (updatingLanguage) {
+        if (
+          updatingLanguage ||
+          savingMemoryPreferences ||
+          clearingGlobalMemory ||
+          clearingConversationMemory
+        ) {
           return;
         }
         setIsSettingsModalOpen(false);
@@ -2412,6 +2656,9 @@ export default function ChatPage() {
     savingManageEmail,
     savingManageName,
     savingManagePassword,
+    savingMemoryPreferences,
+    clearingGlobalMemory,
+    clearingConversationMemory,
     updatingLanguage,
   ]);
 
@@ -2441,6 +2688,10 @@ export default function ChatPage() {
 
     void loadMessages(currentConversationId);
   }, [currentConversationId, isAuthenticated, loadMessages]);
+
+  useEffect(() => {
+    setCopiedConversation(false);
+  }, [currentConversationId]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -2486,6 +2737,9 @@ export default function ChatPage() {
     setCurrentConversationId(conversationId);
     setMobileSidebarOpen(false);
     closeAccountDropdown();
+    setEditingMessageId(null);
+    setEditingMessageValue("");
+    setRegeneratingMessageId(null);
     setOpenActionsConversationId(null);
     setActionsAnchorRect(null);
     setOpenProjectActionsProjectId(null);
@@ -2913,6 +3167,9 @@ export default function ChatPage() {
         }
 
         if ((count ?? 0) === 0) {
+          setEditingMessageId(null);
+          setEditingMessageValue("");
+          setRegeneratingMessageId(null);
           setMobileSidebarOpen(false);
           setOpenActionsConversationId(null);
           setActionsAnchorRect(null);
@@ -2946,6 +3203,9 @@ export default function ChatPage() {
       );
       setCurrentConversationId(newConversation.id);
       setMessages([]);
+      setEditingMessageId(null);
+      setEditingMessageValue("");
+      setRegeneratingMessageId(null);
       setMobileSidebarOpen(false);
       setOpenActionsConversationId(null);
       setActionsAnchorRect(null);
@@ -3241,6 +3501,112 @@ export default function ChatPage() {
     return "";
   };
 
+  const handleCopyConversation = async () => {
+    if (!currentConversationId) {
+      setError("Select a conversation first.");
+      return;
+    }
+
+    if (typeof navigator === "undefined" || !navigator.clipboard) {
+      setError("Clipboard is not available in this browser.");
+      return;
+    }
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.user) {
+        throw new Error("Unauthorized. Please log in again.");
+      }
+
+      const { data, error: messagesError } = await supabase
+        .from("messages")
+        .select("role, content, created_at, type, file_url, attachments")
+        .eq("user_id", session.user.id)
+        .eq("conversation_id", currentConversationId)
+        .order("created_at", { ascending: true });
+
+      if (messagesError) {
+        throw new Error(messagesError.message);
+      }
+
+      const rows = ((data as Array<{
+        role: string;
+        content: string | null;
+        created_at: string | null;
+        type: string | null;
+        file_url: string | null;
+        attachments?: unknown;
+      }> | null) ?? [])
+        .filter((row) => row.role === "user" || row.role === "assistant")
+        .sort(
+          (left, right) =>
+            parseTimestamp(left.created_at) - parseTimestamp(right.created_at)
+        );
+
+      if (rows.length === 0) {
+        throw new Error("No messages to export in this conversation.");
+      }
+
+      const formattedMessages = rows
+        .map((row) => {
+          const roleLabel = row.role === "assistant" ? "Assistant" : "User";
+          const formattedTimestamp = formatConversationExportTimestamp(
+            row.created_at
+          );
+
+          let messageContent =
+            typeof row.content === "string" ? row.content.trim() : "";
+
+          if (!messageContent) {
+            const attachmentUrls = parseMessageAttachments(row.attachments)
+              .filter((attachment) => attachment.type === "image")
+              .map((attachment) => attachment.url);
+
+            if (attachmentUrls.length > 0) {
+              messageContent = `[Image attachments]\n${attachmentUrls.join("\n")}`;
+            } else if (typeof row.file_url === "string" && row.file_url.trim().length > 0) {
+              messageContent = row.file_url.trim();
+            } else if (row.type === "audio") {
+              messageContent = "[Audio message]";
+            } else {
+              messageContent = "[No content]";
+            }
+          }
+
+          return `[${formattedTimestamp}] ${roleLabel}:\n${messageContent}`;
+        })
+        .join("\n\n");
+
+      const exportPayload = [
+        `Conversation ID: ${currentConversationId}`,
+        `Exported at: ${formatConversationExportTimestamp(new Date().toISOString())}`,
+        "",
+        formattedMessages,
+      ].join("\n");
+
+      await navigator.clipboard.writeText(exportPayload);
+      setError("");
+      setCopiedConversation(true);
+      window.setTimeout(() => {
+        setCopiedConversation(false);
+      }, 1600);
+    } catch (copyConversationError) {
+      const messageText =
+        copyConversationError instanceof Error
+          ? copyConversationError.message
+          : "Failed to copy conversation.";
+      setError(messageText);
+    }
+  };
+
   const handleCopyMessage = async (message: ChatMessage) => {
     if (typeof navigator === "undefined" || !navigator.clipboard) {
       setError("Clipboard is not available in this browser.");
@@ -3264,6 +3630,314 @@ export default function ChatPage() {
     }
   };
 
+  const handleStartEditMessage = (message: ChatMessage) => {
+    if (message.role !== "user" || message.status === "loading") {
+      return;
+    }
+
+    setError("");
+    setEditingMessageId(message.id);
+    setEditingMessageValue(
+      typeof message.content === "string" ? message.content : ""
+    );
+  };
+
+  const handleCancelEditMessage = () => {
+    if (regeneratingMessageId) {
+      return;
+    }
+
+    setEditingMessageId(null);
+    setEditingMessageValue("");
+  };
+
+  const handleSaveAndRegenerateMessage = async (messageId: string) => {
+    if (regeneratingMessageId) {
+      return;
+    }
+
+    if (!currentConversationId) {
+      setError("Select a conversation first.");
+      return;
+    }
+
+    const nextContent = editingMessageValue.trim();
+    if (!nextContent) {
+      setError("Message content cannot be empty.");
+      return;
+    }
+
+    if (nextContent.length > CHAT_MESSAGE_CHAR_LIMIT) {
+      setError(`Message must be ${CHAT_MESSAGE_CHAR_LIMIT} characters or fewer.`);
+      return;
+    }
+
+    if (!hasChatAccess) {
+      setIsUpgradeOverlayOpen(true);
+      setError("Upgrade to continue using GPT-4.");
+      return;
+    }
+
+    const previousMessagesSnapshot = messages;
+    const editedMessageIndex = previousMessagesSnapshot.findIndex(
+      (message) => message.id === messageId
+    );
+
+    if (editedMessageIndex < 0) {
+      setError("Message not found.");
+      return;
+    }
+
+    const editedMessage = previousMessagesSnapshot[editedMessageIndex];
+    if (editedMessage.role !== "user") {
+      setError("Only user messages can be edited.");
+      return;
+    }
+
+    const immediateNextMessage = previousMessagesSnapshot[editedMessageIndex + 1] ?? null;
+    const assistantMessageToReplace =
+      immediateNextMessage?.role === "assistant" ? immediateNextMessage : null;
+    const optimisticAssistantMessageId =
+      assistantMessageToReplace?.id ?? `temp-regen-assistant-${Date.now()}`;
+    const optimisticAssistantCreatedAt =
+      assistantMessageToReplace?.created_at ?? new Date().toISOString();
+
+    setMessages(() => {
+      const updatedMessages = [
+        ...previousMessagesSnapshot.slice(0, editedMessageIndex),
+        {
+          ...editedMessage,
+          content: nextContent,
+          status: "done" as const,
+        },
+      ];
+
+      if (assistantMessageToReplace) {
+        updatedMessages.push({
+          ...assistantMessageToReplace,
+          content: "",
+          type: "text",
+          file_url: null,
+          attachments: null,
+          status: "loading",
+        });
+      } else {
+        updatedMessages.push({
+          id: optimisticAssistantMessageId,
+          role: "assistant",
+          content: "",
+          type: "text",
+          file_url: null,
+          created_at: optimisticAssistantCreatedAt,
+          metadata: null,
+          attachments: null,
+          status: "loading",
+        });
+      }
+
+      return updatedMessages;
+    });
+
+    setRegeneratingMessageId(messageId);
+    setError("");
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.access_token) {
+        throw new Error("Unauthorized. Please log in again.");
+      }
+
+      const response = await fetch("/api/chat/edit", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          conversation_id: currentConversationId,
+          message_id: messageId,
+          content: nextContent,
+          selected_model: selectedModel,
+        }),
+      });
+
+      if (!response.ok) {
+        let errorText = "Failed to regenerate response.";
+
+        try {
+          const errorPayload = (await response.json()) as {
+            error?: string;
+            paywall?: boolean;
+          };
+          if (typeof errorPayload.error === "string" && errorPayload.error.trim()) {
+            errorText = errorPayload.error;
+          }
+          if (errorPayload.paywall) {
+            setIsUpgradeOverlayOpen(true);
+          }
+        } catch {
+          // no-op
+        }
+
+        throw new Error(errorText);
+      }
+
+      if (!response.body) {
+        throw new Error("Streaming is unavailable in this browser.");
+      }
+
+      setEditingMessageId(null);
+      setEditingMessageValue("");
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffered = "";
+      let streamedAnyDelta = false;
+      let streamCompleted = false;
+      let streamAssistantMessageId = optimisticAssistantMessageId;
+      let finalConversationId = currentConversationId;
+
+      const applyStreamEvent = (event: ChatStreamEvent) => {
+        if (
+          typeof event.assistant_message_id === "string" &&
+          event.assistant_message_id.trim().length > 0 &&
+          event.assistant_message_id !== streamAssistantMessageId
+        ) {
+          const nextAssistantMessageId = event.assistant_message_id;
+          setMessages((previous) =>
+            previous.map((chatMessage) =>
+              chatMessage.id === streamAssistantMessageId
+                ? { ...chatMessage, id: nextAssistantMessageId }
+                : chatMessage
+            )
+          );
+          streamAssistantMessageId = nextAssistantMessageId;
+        }
+
+        if (event.type === "delta") {
+          if (typeof event.text !== "string" || event.text.length === 0) {
+            return;
+          }
+
+          streamedAnyDelta = true;
+          setMessages((previous) =>
+            previous.map((chatMessage) =>
+              chatMessage.id === streamAssistantMessageId
+                ? {
+                    ...chatMessage,
+                    content: `${chatMessage.content ?? ""}${event.text}`,
+                    status: "loading",
+                  }
+                : chatMessage
+            )
+          );
+          return;
+        }
+
+        if (event.type === "error") {
+          throw new Error(
+            typeof event.error === "string" && event.error.trim().length > 0
+              ? event.error
+              : "Failed to regenerate response."
+          );
+        }
+
+        if (
+          typeof event.conversation_id === "string" &&
+          event.conversation_id.trim().length > 0
+        ) {
+          finalConversationId = event.conversation_id;
+        }
+
+        if (typeof event.credits_remaining === "number") {
+          setCredits(event.credits_remaining);
+          setTrialMessagesRemaining(event.credits_remaining);
+        }
+
+        if (typeof event.model === "string" && isChatModelId(event.model)) {
+          setSelectedModel(event.model);
+        }
+
+        if (event.type === "done") {
+          streamCompleted = true;
+        }
+      };
+
+      const flushBufferedLine = (line: string) => {
+        const parsedEvent = parseChatStreamEvent(line);
+        if (!parsedEvent) {
+          return;
+        }
+        applyStreamEvent(parsedEvent);
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) {
+          break;
+        }
+
+        buffered += decoder.decode(value, { stream: true });
+        const lines = buffered.split("\n");
+        buffered = lines.pop() ?? "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) {
+            continue;
+          }
+          flushBufferedLine(trimmed);
+        }
+      }
+
+      buffered += decoder.decode();
+      const trailing = buffered.trim();
+      if (trailing.length > 0) {
+        flushBufferedLine(trailing);
+      }
+
+      if (!streamCompleted || !streamedAnyDelta) {
+        throw new Error("Model returned an empty response.");
+      }
+
+      setMessages((previous) =>
+        previous.map((chatMessage) =>
+          chatMessage.id === streamAssistantMessageId
+            ? {
+                ...chatMessage,
+                content: chatMessage.content ?? "",
+                status: "done",
+              }
+            : chatMessage
+        )
+      );
+      setCurrentConversationId(finalConversationId);
+
+      await Promise.all([
+        loadMessages(finalConversationId),
+        loadConversations(),
+        loadChatAccess(),
+      ]);
+    } catch (editError) {
+      const messageText =
+        editError instanceof Error ? editError.message : "Failed to regenerate response.";
+      setError(messageText);
+      void loadMessages(currentConversationId);
+      void loadConversations();
+      void loadChatAccess();
+    } finally {
+      setRegeneratingMessageId(null);
+    }
+  };
+
   const closeAccountDropdown = () => {
     setIsAccountDropdownOpen(false);
     setAccountDropdownAnchorRect(null);
@@ -3277,10 +3951,17 @@ export default function ChatPage() {
     setManageEmail(userEmail ?? "");
     closeAccountDropdown();
     setIsSettingsModalOpen(true);
+    void loadProfile();
   };
 
   const closeSettingsLightbox = () => {
-    if (updatingLanguage) {
+    if (
+      updatingLanguage ||
+      savingMemoryPreferences ||
+      clearingGlobalMemory ||
+      clearingConversationMemory ||
+      loadingMemoryItems
+    ) {
       return;
     }
     setIsSettingsModalOpen(false);
@@ -3347,6 +4028,201 @@ export default function ChatPage() {
       setError(messageText);
     } finally {
       setUpdatingLanguage(false);
+    }
+  };
+
+  const handleSaveMemoryPreferences = async () => {
+    setSettingsStatusMessage("");
+    setError("");
+    setSavingMemoryPreferences(true);
+    const normalizedCustomInstructions = customInstructions.trim();
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.user) {
+        throw new Error("You must be logged in to update memory settings.");
+      }
+
+      const { error: profileUpdateError } = await supabase
+        .from("profiles")
+        .update({
+          context_memory: globalMemoryEnabled,
+          custom_instructions_enabled: customInstructionsEnabled,
+          custom_instructions: normalizedCustomInstructions,
+        })
+        .eq("id", session.user.id);
+
+      if (profileUpdateError) {
+        throw new Error(profileUpdateError.message);
+      }
+
+      setSettingsStatusMessage(
+        globalMemoryEnabled
+          ? "Custom instructions and global memory settings saved."
+          : "Global memory disabled. Conversation-only mode is active."
+      );
+      setCustomInstructions(normalizedCustomInstructions);
+      await loadProfile();
+    } catch (memorySettingsError) {
+      const messageText =
+        memorySettingsError instanceof Error
+          ? memorySettingsError.message
+          : "Failed to save memory preferences.";
+      setError(messageText);
+    } finally {
+      setSavingMemoryPreferences(false);
+    }
+  };
+
+  const handleClearCustomInstructions = async () => {
+    setSettingsStatusMessage("");
+    setError("");
+    setSavingMemoryPreferences(true);
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.user) {
+        throw new Error("You must be logged in to clear custom instructions.");
+      }
+
+      const { error: profileUpdateError } = await supabase
+        .from("profiles")
+        .update({
+          custom_instructions: "",
+          custom_instructions_enabled: false,
+        })
+        .eq("id", session.user.id);
+
+      if (profileUpdateError) {
+        throw new Error(profileUpdateError.message);
+      }
+
+      setCustomInstructions("");
+      setCustomInstructionsEnabled(false);
+      setSettingsStatusMessage("Custom instructions cleared.");
+      await loadProfile();
+    } catch (clearInstructionsError) {
+      const messageText =
+        clearInstructionsError instanceof Error
+          ? clearInstructionsError.message
+          : "Failed to clear custom instructions.";
+      setError(messageText);
+    } finally {
+      setSavingMemoryPreferences(false);
+    }
+  };
+
+  const handleClearGlobalMemory = async () => {
+    setSettingsStatusMessage("");
+    setError("");
+    setClearingGlobalMemory(true);
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.user) {
+        throw new Error("You must be logged in to clear global memory.");
+      }
+
+      if (!session.access_token) {
+        throw new Error("Missing access token.");
+      }
+
+      const response = await fetch("/api/memory/items", {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      };
+
+      if (!response.ok) {
+        throw new Error(payload.error || "Failed to clear global memory.");
+      }
+
+      setMemoryProfileText("");
+      setMemoryProfileUpdatedAt(null);
+      setSettingsStatusMessage("Global memory cleared.");
+    } catch (clearMemoryError) {
+      const messageText =
+        clearMemoryError instanceof Error
+          ? clearMemoryError.message
+          : "Failed to clear global memory.";
+      setError(messageText);
+    } finally {
+      setClearingGlobalMemory(false);
+    }
+  };
+
+  const handleClearConversationMemory = async () => {
+    if (!currentConversationId) {
+      setSettingsStatusMessage("Select a conversation first.");
+      return;
+    }
+
+    setSettingsStatusMessage("");
+    setError("");
+    setClearingConversationMemory(true);
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.user) {
+        throw new Error("You must be logged in to clear conversation memory.");
+      }
+
+      const { error: deleteError } = await supabase
+        .from("conversation_summaries")
+        .delete()
+        .eq("user_id", session.user.id)
+        .eq("conversation_id", currentConversationId);
+
+      if (deleteError && !isMissingRelationError(deleteError)) {
+        throw new Error(deleteError.message);
+      }
+
+      setSettingsStatusMessage("Conversation memory cleared for the current chat.");
+    } catch (clearConversationMemoryError) {
+      const messageText =
+        clearConversationMemoryError instanceof Error
+          ? clearConversationMemoryError.message
+          : "Failed to clear conversation memory.";
+      setError(messageText);
+    } finally {
+      setClearingConversationMemory(false);
     }
   };
 
@@ -3562,7 +4438,8 @@ export default function ChatPage() {
     if (
       (message.length === 0 && pendingImagesToSend.length === 0) ||
       loading ||
-      voiceInputState !== "idle"
+      voiceInputState !== "idle" ||
+      regeneratingMessageId !== null
     ) {
       return;
     }
@@ -4472,6 +5349,12 @@ export default function ChatPage() {
                   formatMessageTimestamp(message.created_at) || "Now";
                 const copyMessageValue = getCopyContentForMessage(message);
                 const isMessageCopyable = copyMessageValue.length > 0;
+                const isEditingMessage = editingMessageId === message.id;
+                const isRegeneratingThisMessage = regeneratingMessageId === message.id;
+                const canEditUserMessage =
+                  message.role === "user" && message.status !== "loading";
+                const isLastAssistantMessage =
+                  message.role === "assistant" && message.id === lastAssistantMessageId;
 
                 return (
                   <div
@@ -4519,21 +5402,57 @@ export default function ChatPage() {
                             ))}
                           </div>
                         )}
-                        {hasVisibleText && (
-                          <p
-                            className={`max-w-[68ch] whitespace-pre-wrap ${
-                              message.role === "assistant"
-                                ? "text-[15px] leading-[1.78] text-slate-100"
-                                : "text-[14px] leading-[1.7] text-emerald-50"
-                            }`}
-                          >
-                            {message.content}
-                          </p>
-                        )}
-                        {assistantIsStreaming && (
-                          <div className={hasVisibleText ? "pt-1" : ""}>
-                            <AssistantLoader />
+                        {isEditingMessage ? (
+                          <div className="space-y-2">
+                            <textarea
+                              value={editingMessageValue}
+                              onChange={(event) => setEditingMessageValue(event.target.value)}
+                              rows={4}
+                              maxLength={CHAT_MESSAGE_CHAR_LIMIT}
+                              className="w-full resize-y rounded-xl border border-emerald-300/35 bg-slate-900/80 px-3 py-2 text-sm leading-6 text-emerald-50 focus:border-emerald-200/60 focus:outline-none"
+                            />
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={handleCancelEditMessage}
+                                disabled={Boolean(regeneratingMessageId)}
+                                className="rounded-lg border border-emerald-200/30 px-2.5 py-1 text-xs font-medium text-emerald-100 transition hover:border-emerald-200/55 disabled:cursor-not-allowed disabled:opacity-60"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void handleSaveAndRegenerateMessage(message.id);
+                                }}
+                                disabled={Boolean(regeneratingMessageId)}
+                                className="rounded-lg border border-emerald-200/45 bg-emerald-500/20 px-2.5 py-1 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+                              >
+                                {isRegeneratingThisMessage
+                                  ? "Regenerating..."
+                                  : "Save & Regenerate"}
+                              </button>
+                            </div>
                           </div>
+                        ) : (
+                          <>
+                            {hasVisibleText && (
+                              <p
+                                className={`max-w-[68ch] whitespace-pre-wrap ${
+                                  message.role === "assistant"
+                                    ? "text-[15px] leading-[1.78] text-slate-100"
+                                    : "text-[14px] leading-[1.7] text-emerald-50"
+                                }`}
+                              >
+                                {message.content}
+                              </p>
+                            )}
+                            {assistantIsStreaming && (
+                              <div className={hasVisibleText ? "pt-1" : ""}>
+                                <AssistantLoader />
+                              </div>
+                            )}
+                          </>
                         )}
                         <div
                           className={`flex items-center justify-between gap-3 text-[11px] ${
@@ -4541,23 +5460,58 @@ export default function ChatPage() {
                           }`}
                         >
                           <span className="truncate">{messageTimestamp}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void handleCopyMessage(message);
-                            }}
-                            disabled={!isMessageCopyable}
-                            className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
-                              isMessageCopyable
-                                ? message.role === "user"
-                                  ? "border-emerald-200/35 text-emerald-100 hover:border-emerald-200/55"
-                                  : "border-slate-600/70 text-slate-300 hover:border-slate-500"
-                                : "cursor-not-allowed border-slate-700/70 text-slate-500"
-                            }`}
-                            title={isMessageCopyable ? "Copy message" : "Nothing to copy"}
-                          >
-                            {copiedMessageId === message.id ? "Copied" : "Copy"}
-                          </button>
+                          <div className="flex items-center gap-2">
+                            {isLastAssistantMessage && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void handleCopyConversation();
+                                }}
+                                className={`inline-flex h-6 w-6 items-center justify-center rounded-md border transition ${
+                                  copiedConversation
+                                    ? "border-emerald-300/50 text-emerald-200"
+                                    : "border-slate-600/70 text-slate-300 hover:border-slate-500 hover:text-slate-100"
+                                }`}
+                                title={
+                                  copiedConversation
+                                    ? "Conversation copied"
+                                    : "Copy full conversation"
+                                }
+                                aria-label="Copy full conversation"
+                              >
+                                <CopyConversationIcon />
+                              </button>
+                            )}
+                            {canEditUserMessage && !isEditingMessage && (
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditMessage(message)}
+                                disabled={Boolean(regeneratingMessageId)}
+                                className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-emerald-200/35 text-emerald-100 transition hover:border-emerald-200/55 disabled:cursor-not-allowed disabled:opacity-60"
+                                title="Edit message"
+                                aria-label="Edit message"
+                              >
+                                <PencilIcon />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void handleCopyMessage(message);
+                              }}
+                              disabled={!isMessageCopyable}
+                              className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                                isMessageCopyable
+                                  ? message.role === "user"
+                                    ? "border-emerald-200/35 text-emerald-100 hover:border-emerald-200/55"
+                                    : "border-slate-600/70 text-slate-300 hover:border-slate-500"
+                                  : "cursor-not-allowed border-slate-700/70 text-slate-500"
+                              }`}
+                              title={isMessageCopyable ? "Copy message" : "Nothing to copy"}
+                            >
+                              {copiedMessageId === message.id ? "Copied" : "Copy"}
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -4679,7 +5633,12 @@ export default function ChatPage() {
                     <button
                       type="button"
                       onClick={handleOpenImagePicker}
-                      disabled={loading || creatingConversation || !hasChatAccess}
+                      disabled={
+                        loading ||
+                        creatingConversation ||
+                        !hasChatAccess ||
+                        regeneratingMessageId !== null
+                      }
                       aria-label="Upload image"
                       title="Upload image"
                       className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-base text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
@@ -4690,7 +5649,7 @@ export default function ChatPage() {
                     <textarea
                       ref={composerRef}
                       rows={1}
-                      disabled={!hasChatAccess}
+                      disabled={!hasChatAccess || regeneratingMessageId !== null}
                       value={input}
                       onChange={(event) => setInput(event.target.value)}
                       onKeyDown={handleComposerKeyDown}
@@ -4702,7 +5661,7 @@ export default function ChatPage() {
                       ref={modelSelectorButtonRef}
                       type="button"
                       data-model-selector-button
-                      disabled={!hasChatAccess}
+                      disabled={!hasChatAccess || regeneratingMessageId !== null}
                       onClick={(event) => {
                         const anchorRect = event.currentTarget.getBoundingClientRect();
                         setIsModelSelectorOpen((previous) => {
@@ -4722,7 +5681,12 @@ export default function ChatPage() {
                       onClick={() => {
                         void handleStartVoiceRecording();
                       }}
-                      disabled={loading || creatingConversation || !hasChatAccess}
+                      disabled={
+                        loading ||
+                        creatingConversation ||
+                        !hasChatAccess ||
+                        regeneratingMessageId !== null
+                      }
                       aria-label="Start voice recording"
                       title="Start voice recording"
                       className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
@@ -4735,6 +5699,7 @@ export default function ChatPage() {
                         loading ||
                         creatingConversation ||
                         !hasChatAccess ||
+                        regeneratingMessageId !== null ||
                         (input.trim().length === 0 &&
                           pendingImageAttachments.length === 0) ||
                         voiceInputState !== "idle"
@@ -4834,12 +5799,12 @@ export default function ChatPage() {
 
       {isSettingsModalOpen && (
         <div
-          className="fixed inset-0 z-[10072] bg-black/60 backdrop-blur-[2px]"
+          className="fixed inset-0 z-[10072] overflow-y-auto bg-black/60 backdrop-blur-[2px]"
           onClick={closeSettingsLightbox}
         >
-          <div className="flex min-h-full items-center justify-center p-4">
+          <div className="flex min-h-full items-start justify-center p-4 py-6">
             <div
-              className="w-full max-w-3xl rounded-3xl border border-emerald-300/30 bg-slate-950/92 p-4 shadow-[0_0_48px_rgba(16,185,129,0.22)] backdrop-blur-xl animate-[profilePanelIn_220ms_cubic-bezier(0.22,1,0.36,1)] sm:p-6"
+              className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl border border-emerald-300/30 bg-slate-950/92 p-4 shadow-[0_0_48px_rgba(16,185,129,0.22)] backdrop-blur-xl animate-[profilePanelIn_220ms_cubic-bezier(0.22,1,0.36,1)] sm:p-6"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-start justify-between gap-3">
@@ -4912,6 +5877,160 @@ export default function ChatPage() {
                           </option>
                         ))}
                       </select>
+                    </div>
+                    <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-3 sm:col-span-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                          Custom instructions
+                        </p>
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                          <input
+                            type="checkbox"
+                            checked={customInstructionsEnabled}
+                            onChange={(event) =>
+                              setCustomInstructionsEnabled(event.target.checked)
+                            }
+                            className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-400"
+                          />
+                          Enabled
+                        </label>
+                      </div>
+                      <p className="mt-2 text-xs text-slate-400">
+                        Manual behavior rules to influence responses for your account.
+                      </p>
+                      <textarea
+                        value={customInstructions}
+                        onChange={(event) =>
+                          setCustomInstructions(
+                            event.target.value.slice(0, CUSTOM_INSTRUCTIONS_MAX_CHARS)
+                          )
+                        }
+                        maxLength={CUSTOM_INSTRUCTIONS_MAX_CHARS}
+                        rows={4}
+                        placeholder="Example: Always answer in English. Keep responses concise."
+                        className="input-base mt-3 w-full resize-y rounded-xl px-3 py-2 text-sm"
+                      />
+                      <p className="mt-1 text-right text-[11px] text-slate-500">
+                        {customInstructions.length}/{CUSTOM_INSTRUCTIONS_MAX_CHARS}
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleSaveMemoryPreferences();
+                          }}
+                          disabled={savingMemoryPreferences || clearingGlobalMemory}
+                          className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-3 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                        >
+                          {savingMemoryPreferences ? "Saving..." : "Save custom instructions"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleClearCustomInstructions();
+                          }}
+                          disabled={savingMemoryPreferences || clearingGlobalMemory}
+                          className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
+                        >
+                          Clear custom instructions
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-3 sm:col-span-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                          Global memory
+                        </p>
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                          <input
+                            type="checkbox"
+                            checked={globalMemoryEnabled}
+                            onChange={(event) => setGlobalMemoryEnabled(event.target.checked)}
+                            className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-400"
+                          />
+                          Enabled
+                        </label>
+                      </div>
+                      <p className="mt-2 text-xs text-slate-400">
+                        Auto-extracted long-term facts are saved automatically and injected
+                        into future chats.
+                      </p>
+
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleSaveMemoryPreferences();
+                          }}
+                          disabled={
+                            savingMemoryPreferences ||
+                            clearingGlobalMemory ||
+                            loadingMemoryItems
+                          }
+                          className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-3 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                        >
+                          {savingMemoryPreferences
+                            ? "Saving..."
+                            : "Save memory settings"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleClearGlobalMemory();
+                          }}
+                          disabled={
+                            clearingGlobalMemory ||
+                            savingMemoryPreferences ||
+                            loadingMemoryItems
+                          }
+                          className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
+                        >
+                          {clearingGlobalMemory ? "Clearing..." : "Clear all global memories"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleClearConversationMemory();
+                          }}
+                          disabled={
+                            !currentConversationId ||
+                            clearingConversationMemory ||
+                            savingMemoryPreferences
+                          }
+                          className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
+                        >
+                          {clearingConversationMemory
+                            ? "Clearing..."
+                            : "Clear current conversation memory"}
+                        </button>
+                      </div>
+
+                      <div className="mt-4 rounded-xl border border-slate-800/90 bg-slate-900/70 p-3">
+                        <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                          User profile memory
+                        </p>
+                        <p className="mt-1 text-xs text-slate-400">
+                          Compact long-term profile memory. Emotional or political noise is filtered
+                          out automatically.
+                        </p>
+                        <div className="mt-3 h-52 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+                          {loadingMemoryItems ? (
+                            <p className="text-xs text-slate-400">Loading...</p>
+                          ) : memoryProfileText.trim().length === 0 ? (
+                            <p className="text-xs text-slate-500">
+                              No profile memory saved yet.
+                            </p>
+                          ) : (
+                            <pre className="whitespace-pre-wrap font-sans text-sm leading-6 text-slate-200">
+                              {memoryProfileText}
+                            </pre>
+                          )}
+                        </div>
+                        <p className="mt-2 text-[11px] text-slate-500">
+                          Last update: {formatMessageTimestamp(memoryProfileUpdatedAt) || "-"}
+                        </p>
+                      </div>
                     </div>
                   </div>
                 </section>
@@ -5278,5 +6397,6 @@ export default function ChatPage() {
     </main>
   );
 }
+
 
 
