@@ -298,7 +298,7 @@ export default function SettingsPage() {
     const currentMonthKey = currentMonthStart.toISOString().slice(0, 10);
     const usageHistoryStartKey = usageHistoryStart.toISOString().slice(0, 10);
 
-    const [profileResult, subscriptionResult, monthlyUsageResult, usageHistoryResult] =
+    const [profileResult, subscriptionResult, monthlyUsageResult, usageHistoryResult, creditPurchasesResult] =
       await Promise.all([
         supabase
           .from("profiles")
@@ -330,14 +330,47 @@ export default function SettingsPage() {
           .gte("usage_month", usageHistoryStartKey)
           .order("usage_month", { ascending: false })
           .limit(3),
+        supabase
+          .from("user_credit_purchases")
+          .select("credits_remaining, expires_at")
+          .eq("user_id", session.user.id)
+          .gt("credits_remaining", 0),
       ]);
 
     if (profileResult.error) {
       setErrorMessage(profileResult.error.message);
     } else {
       const profile = (profileResult.data as Record<string, unknown> | null) ?? null;
+      const baseCredits = typeof profile?.credits === "number" ? profile.credits : 0;
+      let purchasedCredits = 0;
+      if (creditPurchasesResult.error) {
+        setErrorMessage((current) => current || creditPurchasesResult.error.message);
+      } else {
+        purchasedCredits = (
+          (creditPurchasesResult.data as Array<{
+            credits_remaining: number | null;
+            expires_at: string | null;
+          }> | null) ?? []
+        ).reduce((sum, row) => {
+          const remaining =
+            typeof row.credits_remaining === "number" && row.credits_remaining > 0
+              ? row.credits_remaining
+              : 0;
+          if (remaining <= 0) {
+            return sum;
+          }
 
-      setCreditsRemaining(typeof profile?.credits === "number" ? profile.credits : 0);
+          const expiresAtMs =
+            typeof row.expires_at === "string" ? Date.parse(row.expires_at) : Number.NaN;
+          if (Number.isFinite(expiresAtMs) && expiresAtMs <= Date.now()) {
+            return sum;
+          }
+
+          return sum + remaining;
+        }, 0);
+      }
+
+      setCreditsRemaining(baseCredits + purchasedCredits);
 
       const timezoneValue =
         typeof profile?.timezone === "string" && profile.timezone.trim().length > 0
@@ -708,8 +741,8 @@ export default function SettingsPage() {
     <main className="app-shell">
       <section className="mx-auto w-full max-w-7xl space-y-5">
         <div className="text-sm text-[var(--muted)]">
-          <Link href="/dashboard" className="hover:text-[var(--primary)]">
-            Dashboard
+          <Link href="/chat" className="hover:text-[var(--primary)]">
+            Chat
           </Link>
           <span className="px-2">{">"}</span>
           <span className="text-[var(--primary)]">Settings</span>
@@ -1083,10 +1116,10 @@ export default function SettingsPage() {
               </p>
               <div className="mt-4 space-y-2">
                 <Link
-                  href="/dashboard"
+                  href="/chat"
                   className="btn-secondary inline-flex w-full items-center justify-center rounded-xl px-4 py-2 text-sm font-medium transition"
                 >
-                  Back to Dashboard
+                  Back to Chat
                 </Link>
                 <Link
                   href="/chat"

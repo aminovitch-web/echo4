@@ -15,6 +15,8 @@ import { createPortal } from "react-dom";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import CreditPacksChooser from "@/components/credit-packs-chooser";
+import PricingSection from "@/components/pricing-section";
 
 export const dynamic = "force-dynamic";
 
@@ -42,6 +44,8 @@ type Conversation = {
   is_pinned: boolean | null;
   pinned_at: string | null;
   project_id: string | null;
+  is_archived: boolean | null;
+  archived_at: string | null;
 };
 
 type Project = {
@@ -116,6 +120,8 @@ type ChatAccessResponse = {
   allowed?: boolean;
   reason?: string;
   credits_remaining?: number;
+  enforced_model?: string | null;
+  allowed_models?: string[] | null;
   trial_messages_limit?: number;
   trial_messages_used?: number;
   trial_messages_remaining?: number;
@@ -146,6 +152,8 @@ type StripeSubscriptionStateResponse = {
 
 type PendingQueryAction = {
   checkoutSuccess: boolean;
+  creditsSuccess: boolean;
+  openSubscriptions: boolean;
 };
 
 type MemoryProfileResponse = {
@@ -606,12 +614,14 @@ type ConversationActionsMenuProps = {
   open: boolean;
   anchorRect: DOMRect | null;
   pinned: boolean;
+  archiving: boolean;
   projectId: string | null;
   projects: Project[];
   moving: boolean;
   canMoveToProject: boolean;
   onRename: () => void;
   onTogglePin: () => void;
+  onArchive: () => void;
   onCreateProject: () => void;
   onMoveToProject: (projectId: string | null) => void;
   onDelete: () => void;
@@ -621,12 +631,14 @@ function ConversationActionsMenu({
   open,
   anchorRect,
   pinned,
+  archiving,
   projectId,
   projects,
   moving,
   canMoveToProject,
   onRename,
   onTogglePin,
+  onArchive,
   onCreateProject,
   onMoveToProject,
   onDelete,
@@ -671,6 +683,14 @@ function ConversationActionsMenu({
         className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-[var(--foreground)] transition hover:bg-[var(--surface-soft)]"
       >
         {pinned ? "Unpin" : "Pin"}
+      </button>
+      <button
+        type="button"
+        onClick={onArchive}
+        disabled={archiving}
+        className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-[var(--foreground)] transition hover:bg-[var(--surface-soft)] disabled:opacity-60"
+      >
+        {archiving ? "Archiving..." : "Archive"}
       </button>
       <div
         className="relative"
@@ -896,6 +916,23 @@ const sortConversations = (items: Conversation[]) =>
     return rightUpdatedAt - leftUpdatedAt;
   });
 
+const normalizeConversation = (row: Partial<Conversation>): Conversation => ({
+  id: typeof row.id === "string" ? row.id : "",
+  title:
+    typeof row.title === "string" && row.title.trim().length > 0
+      ? row.title
+      : "New chat",
+  updated_at:
+    typeof row.updated_at === "string" && row.updated_at.trim().length > 0
+      ? row.updated_at
+      : new Date().toISOString(),
+  is_pinned: Boolean(row.is_pinned),
+  pinned_at: typeof row.pinned_at === "string" ? row.pinned_at : null,
+  project_id: typeof row.project_id === "string" ? row.project_id : null,
+  is_archived: Boolean(row.is_archived),
+  archived_at: typeof row.archived_at === "string" ? row.archived_at : null,
+});
+
 const sortProjects = (items: Project[]) =>
   [...items].sort(
     (left, right) => parseTimestamp(left.created_at) - parseTimestamp(right.created_at)
@@ -1115,6 +1152,12 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(false);
   const [creatingConversation, setCreatingConversation] = useState(false);
   const [selectedModel, setSelectedModel] = useState<ChatModelId>(DEFAULT_CHAT_MODEL);
+  const [enforcedModelFromAccess, setEnforcedModelFromAccess] = useState<ChatModelId | null>(
+    null
+  );
+  const [allowedModelsFromAccess, setAllowedModelsFromAccess] = useState<ChatModelId[] | null>(
+    null
+  );
   const [chatTheme, setChatTheme] = useState<ChatTheme>("dark");
   const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
   const [modelSelectorAnchorRect, setModelSelectorAnchorRect] = useState<DOMRect | null>(
@@ -1125,6 +1168,8 @@ export default function ChatPage() {
     useState<DOMRect | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isManageAccountModalOpen, setIsManageAccountModalOpen] = useState(false);
+  const [isSubscriptionPlansModalOpen, setIsSubscriptionPlansModalOpen] = useState(false);
+  const [isBuyCreditsModalOpen, setIsBuyCreditsModalOpen] = useState(false);
   const [credits, setCredits] = useState<number | null>(null);
   const [subscriptionName, setSubscriptionName] = useState<string | null>(null);
   const [subscriptionStatus, setSubscriptionStatus] = useState<string | null>(null);
@@ -1136,6 +1181,9 @@ export default function ChatPage() {
     null
   );
   const [isCheckoutSuccessModalOpen, setIsCheckoutSuccessModalOpen] = useState(false);
+  const [isCreditsTopUpSuccessModalOpen, setIsCreditsTopUpSuccessModalOpen] =
+    useState(false);
+  const [creditsTopUpApplied, setCreditsTopUpApplied] = useState(true);
   const [pendingQueryAction, setPendingQueryAction] = useState<PendingQueryAction | null>(
     null
   );
@@ -1227,6 +1275,32 @@ export default function ChatPage() {
     null
   );
   const [deletingConversation, setDeletingConversation] = useState(false);
+  const [archivingConversationId, setArchivingConversationId] = useState<string | null>(
+    null
+  );
+  const [archivedConversations, setArchivedConversations] = useState<Conversation[]>([]);
+  const [loadingArchivedConversations, setLoadingArchivedConversations] = useState(false);
+  const [openArchivedConversationId, setOpenArchivedConversationId] = useState<string | null>(
+    null
+  );
+  const [archivedConversationMessagesById, setArchivedConversationMessagesById] = useState<
+    Record<string, ChatMessage[]>
+  >({});
+  const [loadingArchivedConversationId, setLoadingArchivedConversationId] = useState<
+    string | null
+  >(null);
+  const [restoringArchivedConversationId, setRestoringArchivedConversationId] = useState<
+    string | null
+  >(null);
+  const [deletingArchivedConversationId, setDeletingArchivedConversationId] = useState<
+    string | null
+  >(null);
+  const [deletingAllConversations, setDeletingAllConversations] = useState(false);
+  const [isDeleteAllConversationsModalOpen, setIsDeleteAllConversationsModalOpen] =
+    useState(false);
+  const [isDeleteAccountModalOpen, setIsDeleteAccountModalOpen] = useState(false);
+  const [deleteAccountConfirmText, setDeleteAccountConfirmText] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const creatingConversationRef = useRef(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -1238,6 +1312,7 @@ export default function ChatPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const creditsRef = useRef<number | null>(null);
   const skipInitialLoadConversationIdRef = useRef<string | null>(null);
   const modelSelectorButtonRef = useRef<HTMLButtonElement | null>(null);
   const modelSelectorMenuRef = useRef<HTMLDivElement | null>(null);
@@ -1248,6 +1323,22 @@ export default function ChatPage() {
     () => getChatModelOption(selectedModel),
     [selectedModel]
   );
+  const availableModelOptions = useMemo(() => {
+    if (Array.isArray(allowedModelsFromAccess) && allowedModelsFromAccess.length > 0) {
+      const allowed = new Set(allowedModelsFromAccess);
+      const filtered = CHAT_MODEL_OPTIONS.filter((option) => allowed.has(option.id));
+      return filtered.length > 0 ? filtered : CHAT_MODEL_OPTIONS;
+    }
+
+    if (!enforcedModelFromAccess) {
+      return CHAT_MODEL_OPTIONS;
+    }
+
+    const matchingOption = CHAT_MODEL_OPTIONS.find(
+      (option) => option.id === enforcedModelFromAccess
+    );
+    return matchingOption ? [matchingOption] : CHAT_MODEL_OPTIONS;
+  }, [allowedModelsFromAccess, enforcedModelFromAccess]);
   const accountDisplayName = useMemo(() => {
     if (userDisplayName && userDisplayName.trim().length > 0) {
       return userDisplayName.trim();
@@ -1444,6 +1535,9 @@ export default function ChatPage() {
       setCustomInstructions("");
       setMemoryProfileText("");
       setMemoryProfileUpdatedAt(null);
+      setArchivedConversations([]);
+      setOpenArchivedConversationId(null);
+      setArchivedConversationMessagesById({});
       return;
     }
 
@@ -1454,7 +1548,7 @@ export default function ChatPage() {
         : null
     );
 
-    const [profileResult, subscriptionResult] = await Promise.all([
+    const [profileResult, subscriptionResult, creditPurchasesResult] = await Promise.all([
       supabase
         .from("profiles")
         .select(
@@ -1472,13 +1566,36 @@ export default function ChatPage() {
         .order("current_period_end", { ascending: false })
         .limit(1)
         .maybeSingle(),
+      supabase
+        .from("user_credit_purchases")
+        .select("credits_remaining")
+        .eq("user_id", session.user.id)
+        .gt("credits_remaining", 0)
+        .gt("expires_at", new Date().toISOString()),
     ]);
 
     if (profileResult.error) {
       setError(profileResult.error.message);
     } else {
       const profile = (profileResult.data as ProfileRow | null) ?? null;
-      setCredits(typeof profile?.credits === "number" ? profile.credits : 0);
+      const baseCredits = typeof profile?.credits === "number" ? profile.credits : 0;
+      let purchasedCredits = 0;
+
+      if (creditPurchasesResult.error) {
+        setError((current) => current || creditPurchasesResult.error.message);
+      } else {
+        purchasedCredits = (
+          (creditPurchasesResult.data as Array<{ credits_remaining: number | null }> | null) ??
+          []
+        ).reduce((sum, row) => {
+          if (typeof row.credits_remaining !== "number" || row.credits_remaining <= 0) {
+            return sum;
+          }
+          return sum + row.credits_remaining;
+        }, 0);
+      }
+
+      setCredits(baseCredits + purchasedCredits);
       setDefaultLanguage(
         typeof profile?.default_language === "string" &&
           profile.default_language.trim().length > 0
@@ -1574,7 +1691,7 @@ export default function ChatPage() {
     }
   }, [loadMemoryItems]);
 
-  const loadChatAccess = useCallback(async () => {
+  const loadChatAccess = useCallback(async (): Promise<number | null> => {
     const {
       data: { session },
       error: sessionError,
@@ -1582,13 +1699,15 @@ export default function ChatPage() {
 
     if (sessionError) {
       setError((current) => current || sessionError.message);
-      return;
+      return null;
     }
 
     if (!session?.access_token) {
       setHasChatAccess(false);
       setIsUpgradeOverlayOpen(true);
-      return;
+      setEnforcedModelFromAccess(null);
+      setAllowedModelsFromAccess(null);
+      return null;
     }
 
     try {
@@ -1606,6 +1725,7 @@ export default function ChatPage() {
       }
 
       const allowed = Boolean(payload.allowed);
+      let resolvedCredits: number | null = null;
       setHasChatAccess(allowed);
       setTrialMessagesUsed(
         typeof payload.trial_messages_used === "number"
@@ -1618,11 +1738,13 @@ export default function ChatPage() {
           : null
       );
       if (typeof payload.credits_remaining === "number") {
+        resolvedCredits = payload.credits_remaining;
         setCredits(payload.credits_remaining);
       } else if (
         payload.reason === "trial" &&
         typeof payload.trial_messages_remaining === "number"
       ) {
+        resolvedCredits = payload.trial_messages_remaining;
         setCredits(payload.trial_messages_remaining);
       }
 
@@ -1647,13 +1769,39 @@ export default function ChatPage() {
         }
       }
 
+      if (typeof payload.enforced_model === "string" && isChatModelId(payload.enforced_model)) {
+        setEnforcedModelFromAccess(payload.enforced_model);
+        setSelectedModel(payload.enforced_model);
+      } else {
+        setEnforcedModelFromAccess(null);
+      }
+
+      if (Array.isArray(payload.allowed_models)) {
+        const validAllowedModels = payload.allowed_models.filter((model): model is ChatModelId =>
+          isChatModelId(model)
+        );
+        if (validAllowedModels.length > 0) {
+          const deduplicated = [...new Set(validAllowedModels)];
+          setAllowedModelsFromAccess(deduplicated);
+          setSelectedModel((current) =>
+            deduplicated.includes(current) ? current : deduplicated[0]
+          );
+        } else {
+          setAllowedModelsFromAccess(null);
+        }
+      } else {
+        setAllowedModelsFromAccess(null);
+      }
+
       setIsUpgradeOverlayOpen(!allowed);
+      return resolvedCredits;
     } catch (accessError) {
       const messageText =
         accessError instanceof Error
           ? accessError.message
           : "Failed to load access state.";
       setError((current) => current || messageText);
+      return null;
     }
   }, []);
 
@@ -1717,8 +1865,9 @@ export default function ChatPage() {
 
     const { data, error: conversationsError } = await supabase
       .from("conversations")
-      .select("id, title, updated_at, is_pinned, pinned_at, project_id")
+      .select("id, title, updated_at, is_pinned, pinned_at, project_id, is_archived, archived_at")
       .eq("user_id", session.user.id)
+      .eq("is_archived", false)
       .order("is_pinned", { ascending: false })
       .order("pinned_at", { ascending: false, nullsFirst: false })
       .order("updated_at", { ascending: false });
@@ -1728,7 +1877,9 @@ export default function ChatPage() {
       return;
     }
 
-    const nextConversations = sortConversations((data as Conversation[] | null) ?? []);
+    const nextConversations = sortConversations(
+      (((data as Partial<Conversation>[] | null) ?? []).map(normalizeConversation) ?? [])
+    );
     setConversations(nextConversations);
 
     setCurrentConversationId((previousId) => {
@@ -1742,6 +1893,71 @@ export default function ChatPage() {
 
       return nextConversations[0].id;
     });
+  }, []);
+
+  const loadArchivedConversations = useCallback(async () => {
+    const {
+      data: { session },
+      error: sessionError,
+    } = await supabase.auth.getSession();
+
+    if (sessionError) {
+      setError((current) => current || sessionError.message);
+      return;
+    }
+
+    if (!session) {
+      setArchivedConversations([]);
+      setOpenArchivedConversationId(null);
+      setArchivedConversationMessagesById({});
+      return;
+    }
+
+    setLoadingArchivedConversations(true);
+
+    try {
+      const { data, error: archivedError } = await supabase
+        .from("conversations")
+        .select(
+          "id, title, updated_at, is_pinned, pinned_at, project_id, is_archived, archived_at"
+        )
+        .eq("user_id", session.user.id)
+        .eq("is_archived", true)
+        .order("archived_at", { ascending: false, nullsFirst: false })
+        .order("updated_at", { ascending: false });
+
+      if (archivedError) {
+        throw new Error(archivedError.message);
+      }
+
+      const nextArchivedConversations = ((data as Partial<Conversation>[] | null) ?? [])
+        .map(normalizeConversation)
+        .filter((item) => item.id.length > 0);
+
+      setArchivedConversations(nextArchivedConversations);
+      setOpenArchivedConversationId((previous) =>
+        previous && nextArchivedConversations.some((item) => item.id === previous)
+          ? previous
+          : null
+      );
+      setArchivedConversationMessagesById((previous) => {
+        const next: Record<string, ChatMessage[]> = {};
+        for (const conversation of nextArchivedConversations) {
+          if (previous[conversation.id]) {
+            next[conversation.id] = previous[conversation.id];
+          }
+        }
+        return next;
+      });
+    } catch (archivedLoadError) {
+      const messageText =
+        archivedLoadError instanceof Error
+          ? archivedLoadError.message
+          : "Failed to load archived conversations.";
+      setError((current) => current || messageText);
+    } finally {
+      setLoadingArchivedConversations(false);
+    }
   }, []);
 
   const loadMessages = useCallback(async (conversationId: string | null) => {
@@ -1807,14 +2023,16 @@ export default function ChatPage() {
         user_id: userId,
         title: "New chat",
       })
-      .select("id, title, updated_at, is_pinned, pinned_at, project_id")
+      .select(
+        "id, title, updated_at, is_pinned, pinned_at, project_id, is_archived, archived_at"
+      )
       .single();
 
     if (createError || !data?.id) {
       throw new Error(createError?.message || "Failed to create conversation.");
     }
 
-    const newConversation = data as Conversation;
+    const newConversation = normalizeConversation(data as Partial<Conversation>);
     setConversations((previous) =>
       sortConversations([
         newConversation,
@@ -2300,13 +2518,24 @@ export default function ChatPage() {
 
     const queryParams = new URLSearchParams(window.location.search);
     const checkoutSuccess = queryParams.get("checkout") === "success";
+    const openSubscriptions = queryParams.get("open_subscriptions") === "1";
+    const hasPendingCreditCheckout =
+      window.sessionStorage.getItem("echo4_credit_checkout_pending") === "1";
+    const creditsSuccess =
+      queryParams.get("credits") === "success" && hasPendingCreditCheckout;
 
-    if (!checkoutSuccess) {
+    if (!checkoutSuccess && !creditsSuccess && !openSubscriptions) {
       return;
+    }
+
+    if (creditsSuccess) {
+      window.sessionStorage.removeItem("echo4_credit_checkout_pending");
     }
 
     setPendingQueryAction({
       checkoutSuccess,
+      creditsSuccess,
+      openSubscriptions,
     });
   }, []);
 
@@ -2485,6 +2714,15 @@ export default function ChatPage() {
   }, []);
 
   useEffect(() => {
+    if (availableModelOptions.length > 1 || !isModelSelectorOpen) {
+      return;
+    }
+
+    setIsModelSelectorOpen(false);
+    setModelSelectorAnchorRect(null);
+  }, [availableModelOptions.length, isModelSelectorOpen]);
+
+  useEffect(() => {
     if (!openActionsConversationId) {
       return;
     }
@@ -2599,7 +2837,10 @@ export default function ChatPage() {
       !isAccountDropdownOpen &&
       !isSettingsModalOpen &&
       !isManageAccountModalOpen &&
-      !isCheckoutSuccessModalOpen
+      !isSubscriptionPlansModalOpen &&
+      !isCheckoutSuccessModalOpen &&
+      !isBuyCreditsModalOpen &&
+      !isCreditsTopUpSuccessModalOpen
     ) {
       return;
     }
@@ -2627,12 +2868,48 @@ export default function ChatPage() {
         return;
       }
 
+      if (isSubscriptionPlansModalOpen) {
+        setIsSubscriptionPlansModalOpen(false);
+        return;
+      }
+
+      if (isBuyCreditsModalOpen) {
+        setIsBuyCreditsModalOpen(false);
+        return;
+      }
+
+      if (isCreditsTopUpSuccessModalOpen) {
+        setIsCreditsTopUpSuccessModalOpen(false);
+        return;
+      }
+
+      if (isDeleteAllConversationsModalOpen) {
+        if (deletingAllConversations) {
+          return;
+        }
+        setIsDeleteAllConversationsModalOpen(false);
+        return;
+      }
+
+      if (isDeleteAccountModalOpen) {
+        if (deletingAccount) {
+          return;
+        }
+        setIsDeleteAccountModalOpen(false);
+        setDeleteAccountConfirmText("");
+        return;
+      }
+
       if (isSettingsModalOpen) {
         if (
           updatingLanguage ||
           savingMemoryPreferences ||
           clearingGlobalMemory ||
-          clearingConversationMemory
+          clearingConversationMemory ||
+          deletingAllConversations ||
+          restoringArchivedConversationId !== null ||
+          deletingArchivedConversationId !== null ||
+          deletingAccount
         ) {
           return;
         }
@@ -2650,15 +2927,24 @@ export default function ChatPage() {
   }, [
     cancelingSubscription,
     isAccountDropdownOpen,
+    isBuyCreditsModalOpen,
+    isCreditsTopUpSuccessModalOpen,
+    isDeleteAllConversationsModalOpen,
+    isDeleteAccountModalOpen,
     isCheckoutSuccessModalOpen,
     isManageAccountModalOpen,
+    isSubscriptionPlansModalOpen,
     isSettingsModalOpen,
+    deletingAccount,
     savingManageEmail,
     savingManageName,
     savingManagePassword,
     savingMemoryPreferences,
     clearingGlobalMemory,
     clearingConversationMemory,
+    deletingAllConversations,
+    restoringArchivedConversationId,
+    deletingArchivedConversationId,
     updatingLanguage,
   ]);
 
@@ -2667,10 +2953,13 @@ export default function ChatPage() {
       return;
     }
 
-    void loadConversations();
-    void loadProjects();
-    void loadProfile();
-    void loadChatAccess();
+    const loadInitialData = async () => {
+      await Promise.all([loadConversations(), loadProjects()]);
+      await loadProfile();
+      await loadChatAccess();
+    };
+
+    void loadInitialData();
   }, [isAuthenticated, loadChatAccess, loadConversations, loadProfile, loadProjects]);
 
   useEffect(() => {
@@ -2703,20 +2992,62 @@ export default function ChatPage() {
     }
 
     const applySearchParamAction = async () => {
-      const { checkoutSuccess } = pendingQueryAction;
+      const { checkoutSuccess, creditsSuccess, openSubscriptions } = pendingQueryAction;
 
       setIsSettingsModalOpen(false);
       setIsManageAccountModalOpen(false);
+      setIsSubscriptionPlansModalOpen(false);
+      setIsBuyCreditsModalOpen(false);
       setIsAccountDropdownOpen(false);
       setAccountDropdownAnchorRect(null);
 
       if (checkoutSuccess) {
         try {
-          await Promise.all([loadProfile(), loadChatAccess()]);
+          await loadProfile();
+          await loadChatAccess();
         } catch {
           // no-op
         }
+      }
+
+      if (checkoutSuccess) {
         setIsCheckoutSuccessModalOpen(true);
+      }
+
+      if (creditsSuccess) {
+        const baselineCredits =
+          typeof creditsRef.current === "number" ? creditsRef.current : 0;
+        let creditsApplied = false;
+
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+          let latestCredits: number | null = null;
+
+          try {
+            await loadProfile();
+            latestCredits = await loadChatAccess();
+          } catch {
+            latestCredits = null;
+          }
+
+          if (
+            typeof latestCredits === "number" &&
+            latestCredits > baselineCredits
+          ) {
+            creditsApplied = true;
+            break;
+          }
+
+          if (attempt < 7) {
+            await new Promise((resolve) => window.setTimeout(resolve, 1200));
+          }
+        }
+
+        setCreditsTopUpApplied(creditsApplied);
+        setIsCreditsTopUpSuccessModalOpen(true);
+      }
+
+      if (openSubscriptions) {
+        setIsSubscriptionPlansModalOpen(true);
       }
 
       if (typeof window !== "undefined") {
@@ -2732,6 +3063,24 @@ export default function ChatPage() {
     loadProfile,
     pendingQueryAction,
   ]);
+
+  useEffect(() => {
+    if (!isCreditsTopUpSuccessModalOpen || !creditsTopUpApplied) {
+      return;
+    }
+
+    const timeoutId = window.setTimeout(() => {
+      setIsCreditsTopUpSuccessModalOpen(false);
+    }, 3200);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [creditsTopUpApplied, isCreditsTopUpSuccessModalOpen]);
+
+  useEffect(() => {
+    creditsRef.current = credits;
+  }, [credits]);
 
   const handleSelectConversation = (conversationId: string) => {
     setCurrentConversationId(conversationId);
@@ -3186,14 +3535,16 @@ export default function ChatPage() {
           user_id: session.user.id,
           title: "New chat",
         })
-        .select("id, title, updated_at, is_pinned, pinned_at, project_id")
+        .select(
+          "id, title, updated_at, is_pinned, pinned_at, project_id, is_archived, archived_at"
+        )
         .single();
 
       if (createError || !data?.id) {
         throw new Error(createError?.message || "Failed to create conversation.");
       }
 
-      const newConversation = data as Conversation;
+      const newConversation = normalizeConversation(data as Partial<Conversation>);
 
       setConversations((previous) =>
         sortConversations([
@@ -3390,6 +3741,445 @@ export default function ChatPage() {
       setError(messageText);
     } finally {
       setUpdatingPinConversationId(null);
+    }
+  };
+
+  const loadArchivedConversationMessages = useCallback(async (conversationId: string) => {
+    const {
+      data: { session },
+      error: sessionError,
+    } = await supabase.auth.getSession();
+
+    if (sessionError) {
+      setError(sessionError.message);
+      return;
+    }
+
+    if (!session?.user) {
+      setError("You must be logged in to view archived conversations.");
+      return;
+    }
+
+    setLoadingArchivedConversationId(conversationId);
+
+    try {
+      const { data, error: messagesError } = await supabase
+        .from("messages")
+        .select("id, role, content, type, file_url, metadata, attachments, created_at")
+        .eq("conversation_id", conversationId)
+        .eq("user_id", session.user.id)
+        .order("created_at", { ascending: true });
+
+      if (messagesError) {
+        throw new Error(messagesError.message);
+      }
+
+      const nextMessages: ChatMessage[] = (
+        (data as Record<string, unknown>[] | null) ?? []
+      ).map((message): ChatMessage => {
+        const role: ChatMessage["role"] =
+          message.role === "assistant" ? "assistant" : "user";
+        const type: ChatMessage["type"] =
+          message.type === "image" || message.type === "audio"
+            ? message.type
+            : "text";
+
+        return {
+          id: typeof message.id === "string" ? message.id : crypto.randomUUID(),
+          role,
+          content: typeof message.content === "string" ? message.content : "",
+          type,
+          file_url: typeof message.file_url === "string" ? message.file_url : null,
+          created_at:
+            typeof message.created_at === "string" ? message.created_at : null,
+          metadata:
+            typeof message.metadata === "object"
+              ? (message.metadata as Record<string, unknown>)
+              : null,
+          attachments: parseMessageAttachments(message.attachments),
+          status: "done",
+        };
+      });
+
+      setArchivedConversationMessagesById((previous) => ({
+        ...previous,
+        [conversationId]: nextMessages,
+      }));
+    } catch (loadArchivedMessagesError) {
+      const messageText =
+        loadArchivedMessagesError instanceof Error
+          ? loadArchivedMessagesError.message
+          : "Failed to load archived conversation messages.";
+      setError(messageText);
+    } finally {
+      setLoadingArchivedConversationId((previous) =>
+        previous === conversationId ? null : previous
+      );
+    }
+  }, []);
+
+  const handleArchiveConversation = async (conversation: Conversation) => {
+    if (archivingConversationId) {
+      return;
+    }
+
+    const previousConversations = conversations;
+    const previousMessages = messages;
+    const previousCurrentConversationId = currentConversationId;
+
+    const nextConversations = conversations.filter((item) => item.id !== conversation.id);
+    const nextCurrentConversationId =
+      currentConversationId === conversation.id ? (nextConversations[0]?.id ?? null) : currentConversationId;
+
+    setArchivingConversationId(conversation.id);
+    setError("");
+    setOpenActionsConversationId(null);
+    setActionsAnchorRect(null);
+    setConversations(nextConversations);
+    setCurrentConversationId(nextCurrentConversationId);
+
+    if (currentConversationId === conversation.id) {
+      setMessages([]);
+      setEditingMessageId(null);
+      setEditingMessageValue("");
+      setRegeneratingMessageId(null);
+    }
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.user) {
+        throw new Error("You must be logged in to archive a conversation.");
+      }
+
+      const nowIso = new Date().toISOString();
+      const { error: archiveError } = await supabase
+        .from("conversations")
+        .update({
+          is_archived: true,
+          archived_at: nowIso,
+          is_pinned: false,
+          pinned_at: null,
+          project_id: null,
+        })
+        .eq("id", conversation.id)
+        .eq("user_id", session.user.id)
+        .eq("is_archived", false);
+
+      if (archiveError) {
+        throw new Error(archiveError.message);
+      }
+
+      if (isSettingsModalOpen) {
+        await loadArchivedConversations();
+      }
+
+      setSettingsStatusMessage("Conversation archived.");
+    } catch (archiveConversationError) {
+      setConversations(previousConversations);
+      setMessages(previousMessages);
+      setCurrentConversationId(previousCurrentConversationId);
+      const messageText =
+        archiveConversationError instanceof Error
+          ? archiveConversationError.message
+          : "Failed to archive conversation.";
+      setError(messageText);
+    } finally {
+      setArchivingConversationId(null);
+    }
+  };
+
+  const handleToggleArchivedConversationRead = async (conversationId: string) => {
+    setOpenArchivedConversationId((previous) =>
+      previous === conversationId ? null : conversationId
+    );
+
+    if (archivedConversationMessagesById[conversationId]) {
+      return;
+    }
+
+    await loadArchivedConversationMessages(conversationId);
+  };
+
+  const handleUnarchiveConversation = async (conversation: Conversation) => {
+    if (restoringArchivedConversationId || deletingArchivedConversationId) {
+      return;
+    }
+
+    setRestoringArchivedConversationId(conversation.id);
+    setError("");
+    setSettingsStatusMessage("");
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.user) {
+        throw new Error("You must be logged in to unarchive conversations.");
+      }
+
+      const { error: unarchiveError } = await supabase
+        .from("conversations")
+        .update({
+          is_archived: false,
+          archived_at: null,
+        })
+        .eq("id", conversation.id)
+        .eq("user_id", session.user.id)
+        .eq("is_archived", true);
+
+      if (unarchiveError) {
+        throw new Error(unarchiveError.message);
+      }
+
+      setArchivedConversations((previous) =>
+        previous.filter((item) => item.id !== conversation.id)
+      );
+      setArchivedConversationMessagesById((previous) => {
+        const next = { ...previous };
+        delete next[conversation.id];
+        return next;
+      });
+      setOpenArchivedConversationId((previous) =>
+        previous === conversation.id ? null : previous
+      );
+      setSettingsStatusMessage("Conversation unarchived.");
+      await loadConversations();
+    } catch (unarchiveConversationError) {
+      const messageText =
+        unarchiveConversationError instanceof Error
+          ? unarchiveConversationError.message
+          : "Failed to unarchive conversation.";
+      setError(messageText);
+    } finally {
+      setRestoringArchivedConversationId(null);
+    }
+  };
+
+  const handleDeleteArchivedConversation = async (conversation: Conversation) => {
+    if (deletingArchivedConversationId || restoringArchivedConversationId) {
+      return;
+    }
+
+    setDeletingArchivedConversationId(conversation.id);
+    setError("");
+    setSettingsStatusMessage("");
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.user) {
+        throw new Error("You must be logged in to delete archived conversations.");
+      }
+
+      const { error: deleteMessagesError } = await supabase
+        .from("messages")
+        .delete()
+        .eq("conversation_id", conversation.id)
+        .eq("user_id", session.user.id);
+
+      if (deleteMessagesError) {
+        throw new Error(deleteMessagesError.message);
+      }
+
+      const { error: deleteConversationError } = await supabase
+        .from("conversations")
+        .delete()
+        .eq("id", conversation.id)
+        .eq("user_id", session.user.id)
+        .eq("is_archived", true);
+
+      if (deleteConversationError) {
+        throw new Error(deleteConversationError.message);
+      }
+
+      setArchivedConversations((previous) =>
+        previous.filter((item) => item.id !== conversation.id)
+      );
+      setArchivedConversationMessagesById((previous) => {
+        const next = { ...previous };
+        delete next[conversation.id];
+        return next;
+      });
+      setOpenArchivedConversationId((previous) =>
+        previous === conversation.id ? null : previous
+      );
+      setSettingsStatusMessage("Archived conversation deleted.");
+    } catch (deleteArchivedConversationError) {
+      const messageText =
+        deleteArchivedConversationError instanceof Error
+          ? deleteArchivedConversationError.message
+          : "Failed to delete archived conversation.";
+      setError(messageText);
+    } finally {
+      setDeletingArchivedConversationId(null);
+    }
+  };
+
+  const handleDeleteAllConversations = async () => {
+    if (deletingAllConversations) {
+      return;
+    }
+
+    setDeletingAllConversations(true);
+    setError("");
+    setSettingsStatusMessage("");
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.user) {
+        throw new Error("You must be logged in to delete all discussions.");
+      }
+
+      const { data: conversationsData, error: conversationsError } = await supabase
+        .from("conversations")
+        .select("id")
+        .eq("user_id", session.user.id);
+
+      if (conversationsError) {
+        throw new Error(conversationsError.message);
+      }
+
+      const conversationIds = (
+        ((conversationsData as Array<{ id: string }> | null) ?? [])
+          .map((row) => row.id)
+          .filter((id) => typeof id === "string" && id.length > 0)
+      );
+
+      const BATCH_SIZE = 100;
+
+      for (let index = 0; index < conversationIds.length; index += BATCH_SIZE) {
+        const batch = conversationIds.slice(index, index + BATCH_SIZE);
+        if (batch.length === 0) {
+          continue;
+        }
+
+        const { error: deleteMessagesError } = await supabase
+          .from("messages")
+          .delete()
+          .eq("user_id", session.user.id)
+          .in("conversation_id", batch);
+
+        if (deleteMessagesError) {
+          throw new Error(deleteMessagesError.message);
+        }
+      }
+
+      const { error: deleteConversationsError } = await supabase
+        .from("conversations")
+        .delete()
+        .eq("user_id", session.user.id);
+
+      if (deleteConversationsError) {
+        throw new Error(deleteConversationsError.message);
+      }
+
+      setConversations([]);
+      setMessages([]);
+      setCurrentConversationId(null);
+      setArchivedConversations([]);
+      setArchivedConversationMessagesById({});
+      setOpenArchivedConversationId(null);
+      setIsDeleteAllConversationsModalOpen(false);
+      setSettingsStatusMessage("All discussions were deleted.");
+    } catch (deleteAllError) {
+      const messageText =
+        deleteAllError instanceof Error
+          ? deleteAllError.message
+          : "Failed to delete all discussions.";
+      setError(messageText);
+    } finally {
+      setDeletingAllConversations(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (deletingAccount) {
+      return;
+    }
+
+    if (deleteAccountConfirmText.trim().toUpperCase() !== "DELETE") {
+      setManageStatusMessage("Type DELETE to confirm permanent account deletion.");
+      return;
+    }
+
+    setDeletingAccount(true);
+    setError("");
+    setManageStatusMessage("");
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.access_token) {
+        throw new Error("Unauthorized. Please log in again.");
+      }
+
+      const response = await fetch("/api/account/delete", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          confirmation_text: deleteAccountConfirmText,
+        }),
+      });
+
+      const payload = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        throw new Error(payload.error || "Failed to delete account.");
+      }
+
+      await supabase.auth.signOut({ scope: "global" });
+      setIsDeleteAccountModalOpen(false);
+      setDeleteAccountConfirmText("");
+      setIsManageAccountModalOpen(false);
+      setIsSettingsModalOpen(false);
+      closeAccountDropdown();
+      router.replace("/login?account_deleted=1");
+    } catch (deleteAccountError) {
+      const messageText =
+        deleteAccountError instanceof Error
+          ? deleteAccountError.message
+          : "Failed to delete account.";
+      setManageStatusMessage(messageText);
+    } finally {
+      setDeletingAccount(false);
     }
   };
 
@@ -3951,7 +4741,11 @@ export default function ChatPage() {
     setManageEmail(userEmail ?? "");
     closeAccountDropdown();
     setIsSettingsModalOpen(true);
-    void loadProfile();
+    void (async () => {
+      await loadProfile();
+      await loadArchivedConversations();
+      await loadChatAccess();
+    })();
   };
 
   const closeSettingsLightbox = () => {
@@ -3960,12 +4754,19 @@ export default function ChatPage() {
       savingMemoryPreferences ||
       clearingGlobalMemory ||
       clearingConversationMemory ||
-      loadingMemoryItems
+      loadingMemoryItems ||
+      deletingAllConversations ||
+      restoringArchivedConversationId !== null ||
+      deletingArchivedConversationId !== null ||
+      deletingAccount
     ) {
       return;
     }
     setIsSettingsModalOpen(false);
     setIsManageAccountModalOpen(false);
+    setIsDeleteAllConversationsModalOpen(false);
+    setIsDeleteAccountModalOpen(false);
+    setDeleteAccountConfirmText("");
   };
 
   const openManageAccountLightbox = () => {
@@ -3973,21 +4774,51 @@ export default function ChatPage() {
     setManagePassword("");
     setManageName(accountDisplayName);
     setManageEmail(userEmail ?? "");
+    setDeleteAccountConfirmText("");
+    setIsDeleteAccountModalOpen(false);
     setIsManageAccountModalOpen(true);
   };
 
   const closeManageAccountLightbox = () => {
-    if (savingManageName || savingManageEmail || savingManagePassword || cancelingSubscription) {
+    if (
+      savingManageName ||
+      savingManageEmail ||
+      savingManagePassword ||
+      cancelingSubscription ||
+      deletingAccount ||
+      isDeleteAccountModalOpen
+    ) {
       return;
     }
     setIsManageAccountModalOpen(false);
   };
 
-  const goToPricingPage = () => {
+  const openSubscriptionPlansLightbox = () => {
     closeAccountDropdown();
     setIsSettingsModalOpen(false);
     setIsManageAccountModalOpen(false);
-    router.push("/pricing");
+    setIsBuyCreditsModalOpen(false);
+    setIsSubscriptionPlansModalOpen(true);
+  };
+
+  const closeSubscriptionPlansLightbox = () => {
+    setIsSubscriptionPlansModalOpen(false);
+  };
+
+  const goToPricingPage = () => {
+    openSubscriptionPlansLightbox();
+  };
+
+  const openBuyCreditsLightbox = () => {
+    closeAccountDropdown();
+    setIsSettingsModalOpen(false);
+    setIsManageAccountModalOpen(false);
+    setIsSubscriptionPlansModalOpen(false);
+    setIsBuyCreditsModalOpen(true);
+  };
+
+  const closeBuyCreditsLightbox = () => {
+    setIsBuyCreditsModalOpen(false);
   };
 
   const handleLanguageChange = async (nextLanguage: string) => {
@@ -4757,11 +5588,13 @@ export default function ChatPage() {
                 </div>
               )}
               <p
-                className={`mt-1 text-xs ${
-                  isActive ? "text-emerald-100/70" : "text-slate-400"
+                className={`conversation-date mt-1 text-xs tabular-nums ${
+                  isActive
+                    ? "conversation-date-active text-emerald-100/70"
+                    : "text-slate-400"
                 }`}
               >
-                {new Date(conversation.updated_at).toLocaleString()}
+                {formatMessageTimestamp(conversation.updated_at) || "-"}
               </p>
             </div>
           )}
@@ -4803,6 +5636,7 @@ export default function ChatPage() {
           open={isActionsOpen}
           anchorRect={isActionsOpen ? actionsAnchorRect : null}
           pinned={Boolean(conversation.is_pinned)}
+          archiving={archivingConversationId === conversation.id}
           projectId={conversation.project_id}
           projects={projects}
           moving={movingConversationId === conversation.id || creatingProject}
@@ -4810,6 +5644,9 @@ export default function ChatPage() {
           onRename={() => handleStartRenameConversation(conversation)}
           onTogglePin={() => {
             void handleTogglePinConversation(conversation);
+          }}
+          onArchive={() => {
+            void handleArchiveConversation(conversation);
           }}
           onCreateProject={() => handleOpenCreateProjectModal(conversation.id)}
           onMoveToProject={(projectId) => {
@@ -4928,7 +5765,7 @@ export default function ChatPage() {
                   E4
                 </span>
                 {sidebarExpanded && (
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-100/85">
+                  <span className="brand-wordmark text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-100/85">
                     Echo 4
                   </span>
                 )}
@@ -4977,7 +5814,7 @@ export default function ChatPage() {
               )}
 
                 <div className="flex items-center justify-between px-2 pb-1 pt-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#b7c1ae]">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
                     Projects
                   </span>
                   <button
@@ -5110,15 +5947,15 @@ export default function ChatPage() {
 
           <div className="border-t border-emerald-500/15 p-3">
             {sidebarExpanded && (
-              <div className="mb-3 rounded-xl border border-emerald-300/30 bg-slate-900/75 px-3 py-2.5">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-100/80">
+              <div className="subscription-summary-card mb-3 rounded-xl border border-emerald-300/30 bg-slate-900/75 px-3 py-2.5">
+                <p className="subscription-label text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-100/80">
                   Subscription
                 </p>
-                <p className="mt-1 text-sm font-semibold text-slate-100">
+                <p className="subscription-plan-name mt-1 text-sm font-semibold text-slate-100">
                   {subscriptionName ?? "No active plan"}
                 </p>
                 {hasActiveSubscription ? (
-                  <p className="mt-1 text-xs text-slate-300">
+                  <p className="subscription-meta mt-1 text-xs text-slate-300">
                     {cancelAtPeriodEnd
                       ? `Canceled. Access remains active until ${
                           formatMessageTimestamp(subscriptionRenewalDate) || "period end"
@@ -5212,7 +6049,7 @@ export default function ChatPage() {
           <button
             type="button"
             onClick={() => setChatTheme((current) => (current === "dark" ? "light" : "dark"))}
-            className="fixed bottom-7 right-4 z-[10062] inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-200 shadow-[0_0_18px_rgba(16,185,129,0.16)] transition hover:border-emerald-300/40 hover:text-emerald-100 sm:bottom-8 sm:right-6"
+            className="fixed bottom-6 right-4 z-[10062] inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-200 shadow-[0_0_18px_rgba(16,185,129,0.16)] transition hover:border-emerald-300/40 hover:text-emerald-100 sm:bottom-8 sm:right-8"
             title={chatTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
             aria-label={chatTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
           >
@@ -5247,6 +6084,13 @@ export default function ChatPage() {
                 </button>
                 <button
                   type="button"
+                  onClick={openBuyCreditsLightbox}
+                  className="mt-1 flex w-full items-center rounded-xl px-3 py-2 text-left text-sm text-emerald-100 transition hover:bg-emerald-500/15"
+                >
+                  ⚡ Buy AI Credits
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     void handleSignOut();
                   }}
@@ -5273,7 +6117,7 @@ export default function ChatPage() {
                   left: modelSelectorMenuPosition.left,
                 }}
               >
-                {CHAT_MODEL_OPTIONS.map((option) => (
+                {availableModelOptions.map((option) => (
                   <button
                     key={option.id}
                     type="button"
@@ -5584,133 +6428,147 @@ export default function ChatPage() {
                 </div>
               )}
 
-              <form
-                onSubmit={handleSubmit}
-                className={`group relative overflow-hidden rounded-[1.65rem] border border-emerald-300/30 bg-slate-950/80 p-2.5 shadow-[0_0_26px_rgba(16,185,129,0.13)] backdrop-blur-xl transition focus-within:border-emerald-300/60 focus-within:shadow-[0_0_32px_rgba(16,185,129,0.2)] ${
-                  messages.length === 0
-                    ? "animate-[idleComposerPulse_4.8s_ease-in-out_infinite]"
-                    : ""
-                }`}
-              >
-                <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_8%_50%,rgba(20,184,166,0.14),transparent_46%)] opacity-60 transition-opacity duration-300 group-focus-within:animate-[composerGlow_2.8s_ease-in-out_infinite]" />
-                {voiceInputState === "recording" || voiceInputState === "processing" ? (
-                  <div className="relative z-10 flex w-full items-center gap-3 rounded-2xl border border-emerald-300/30 bg-slate-900/80 px-4 py-3">
-                    <div className="inline-flex items-center gap-2 text-sm font-medium text-red-300">
-                      <span className="h-2 w-2 animate-pulse rounded-full bg-red-300" />
-                      {formatRecordingTimer(recordingSeconds)}
+              <div className="flex items-end gap-3">
+                <form
+                  onSubmit={handleSubmit}
+                  className={`group relative flex-1 overflow-hidden rounded-[1.65rem] border border-emerald-300/30 bg-slate-950/80 p-2.5 shadow-[0_0_26px_rgba(16,185,129,0.13)] backdrop-blur-xl transition focus-within:border-emerald-300/60 focus-within:shadow-[0_0_32px_rgba(16,185,129,0.2)] ${
+                    messages.length === 0
+                      ? "animate-[idleComposerPulse_4.8s_ease-in-out_infinite]"
+                      : ""
+                  }`}
+                >
+                  <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_8%_50%,rgba(20,184,166,0.14),transparent_46%)] opacity-60 transition-opacity duration-300 group-focus-within:animate-[composerGlow_2.8s_ease-in-out_infinite]" />
+                  {voiceInputState === "recording" || voiceInputState === "processing" ? (
+                    <div className="relative z-10 flex w-full items-center gap-3 rounded-2xl border border-emerald-300/30 bg-slate-900/80 px-4 py-3">
+                      <div className="inline-flex items-center gap-2 text-sm font-medium text-red-300">
+                        <span className="h-2 w-2 animate-pulse rounded-full bg-red-300" />
+                        {formatRecordingTimer(recordingSeconds)}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <RecorderWaveform animated={voiceInputState === "recording"} />
+                      </div>
+
+                      {voiceInputState === "recording" ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={handleCancelVoiceInput}
+                            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 text-sm font-semibold text-slate-300 transition hover:text-slate-100"
+                            title="Cancel recording"
+                            aria-label="Cancel recording"
+                          >
+                            X
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleStopVoiceRecording}
+                            className="inline-flex h-10 items-center justify-center rounded-xl border border-red-300/50 bg-red-500/15 px-4 text-xs font-semibold text-red-200 transition hover:bg-red-500/25"
+                            title="Stop and transcribe"
+                            aria-label="Stop and transcribe"
+                          >
+                            Stop
+                          </button>
+                        </>
+                      ) : (
+                        <span className="h-5 w-5 animate-spin rounded-full border-2 border-slate-600 border-t-emerald-300" />
+                      )}
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <RecorderWaveform animated={voiceInputState === "recording"} />
+                  ) : (
+                    <div className="relative z-10 flex items-end gap-2">
+                      <button
+                        type="button"
+                        onClick={handleOpenImagePicker}
+                        disabled={
+                          loading ||
+                          creatingConversation ||
+                          !hasChatAccess ||
+                          regeneratingMessageId !== null
+                        }
+                        aria-label="Upload image"
+                        title="Upload image"
+                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-base text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        +
+                      </button>
+
+                      <textarea
+                        ref={composerRef}
+                        rows={1}
+                        disabled={!hasChatAccess || regeneratingMessageId !== null}
+                        value={input}
+                        onChange={(event) => setInput(event.target.value)}
+                        onKeyDown={handleComposerKeyDown}
+                        placeholder="Message Echo..."
+                        className="max-h-[180px] min-h-[44px] flex-1 resize-none bg-transparent px-2 py-2 text-[15px] leading-6 text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                      />
+
+                      <button
+                        ref={modelSelectorButtonRef}
+                        type="button"
+                        data-model-selector-button
+                        disabled={
+                          !hasChatAccess ||
+                          regeneratingMessageId !== null ||
+                          availableModelOptions.length <= 1
+                        }
+                        onClick={(event) => {
+                          if (availableModelOptions.length <= 1) {
+                            return;
+                          }
+                          const anchorRect = event.currentTarget.getBoundingClientRect();
+                          setIsModelSelectorOpen((previous) => {
+                            const isOpening = !previous;
+                            setModelSelectorAnchorRect(isOpening ? anchorRect : null);
+                            return isOpening;
+                          });
+                        }}
+                        className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/85 px-2 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
+                        title={
+                          availableModelOptions.length <= 1
+                            ? "Model fixed by your plan"
+                            : "Select model"
+                        }
+                      >
+                        <ModelBadge label={selectedModelOption.badgeLabel} />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void handleStartVoiceRecording();
+                        }}
+                        disabled={
+                          loading ||
+                          creatingConversation ||
+                          !hasChatAccess ||
+                          regeneratingMessageId !== null
+                        }
+                        aria-label="Start voice recording"
+                        title="Start voice recording"
+                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <MicIcon />
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={
+                          loading ||
+                          creatingConversation ||
+                          !hasChatAccess ||
+                          regeneratingMessageId !== null ||
+                          (input.trim().length === 0 &&
+                            pendingImageAttachments.length === 0) ||
+                          voiceInputState !== "idle"
+                        }
+                        className="inline-flex h-11 items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-4 text-sm font-semibold text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.24)] transition hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {loading ? "..." : "Send"}
+                      </button>
                     </div>
+                  )}
+                </form>
 
-                    {voiceInputState === "recording" ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={handleCancelVoiceInput}
-                          className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 text-sm font-semibold text-slate-300 transition hover:text-slate-100"
-                          title="Cancel recording"
-                          aria-label="Cancel recording"
-                        >
-                          X
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleStopVoiceRecording}
-                          className="inline-flex h-10 items-center justify-center rounded-xl border border-red-300/50 bg-red-500/15 px-4 text-xs font-semibold text-red-200 transition hover:bg-red-500/25"
-                          title="Stop and transcribe"
-                          aria-label="Stop and transcribe"
-                        >
-                          Stop
-                        </button>
-                      </>
-                    ) : (
-                      <span className="h-5 w-5 animate-spin rounded-full border-2 border-slate-600 border-t-emerald-300" />
-                    )}
-                  </div>
-                ) : (
-                  <div className="relative z-10 flex items-end gap-2">
-                    <button
-                      type="button"
-                      onClick={handleOpenImagePicker}
-                      disabled={
-                        loading ||
-                        creatingConversation ||
-                        !hasChatAccess ||
-                        regeneratingMessageId !== null
-                      }
-                      aria-label="Upload image"
-                      title="Upload image"
-                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-base text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      +
-                    </button>
-
-                    <textarea
-                      ref={composerRef}
-                      rows={1}
-                      disabled={!hasChatAccess || regeneratingMessageId !== null}
-                      value={input}
-                      onChange={(event) => setInput(event.target.value)}
-                      onKeyDown={handleComposerKeyDown}
-                      placeholder="Message Echo..."
-                      className="max-h-[180px] min-h-[44px] flex-1 resize-none bg-transparent px-2 py-2 text-[15px] leading-6 text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
-                    />
-
-                    <button
-                      ref={modelSelectorButtonRef}
-                      type="button"
-                      data-model-selector-button
-                      disabled={!hasChatAccess || regeneratingMessageId !== null}
-                      onClick={(event) => {
-                        const anchorRect = event.currentTarget.getBoundingClientRect();
-                        setIsModelSelectorOpen((previous) => {
-                          const isOpening = !previous;
-                          setModelSelectorAnchorRect(isOpening ? anchorRect : null);
-                          return isOpening;
-                        });
-                      }}
-                      className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/85 px-2 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100"
-                      title="Select model"
-                    >
-                      <ModelBadge label={selectedModelOption.badgeLabel} />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void handleStartVoiceRecording();
-                      }}
-                      disabled={
-                        loading ||
-                        creatingConversation ||
-                        !hasChatAccess ||
-                        regeneratingMessageId !== null
-                      }
-                      aria-label="Start voice recording"
-                      title="Start voice recording"
-                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <MicIcon />
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={
-                        loading ||
-                        creatingConversation ||
-                        !hasChatAccess ||
-                        regeneratingMessageId !== null ||
-                        (input.trim().length === 0 &&
-                          pendingImageAttachments.length === 0) ||
-                        voiceInputState !== "idle"
-                      }
-                      className="inline-flex h-11 items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-4 text-sm font-semibold text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.24)] transition hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {loading ? "..." : "Send"}
-                    </button>
-                  </div>
-                )}
-              </form>
+              </div>
             </div>
           </div>
         </div>
@@ -5730,6 +6588,49 @@ export default function ChatPage() {
         <SidebarToggleIcon collapsed />
       </button>
 
+      {isSubscriptionPlansModalOpen && (
+        <div
+          className="fixed inset-0 z-[10072] bg-black/70 backdrop-blur-[3px]"
+          onClick={closeSubscriptionPlansLightbox}
+        >
+          <div className="flex min-h-full items-center justify-center p-4">
+            <div
+              className="w-full max-w-6xl max-h-[90vh] overflow-y-auto rounded-3xl border border-emerald-300/30 bg-slate-950/94 p-4 shadow-[0_0_56px_rgba(16,185,129,0.2)] backdrop-blur-xl animate-[profilePanelIn_220ms_cubic-bezier(0.22,1,0.36,1)] sm:p-6"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="mb-4 flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-100/80">
+                    Subscription Plans
+                  </p>
+                  <h3 className="mt-1 text-xl font-semibold text-slate-100">
+                    Choose your plan and continue to Stripe
+                  </h3>
+                  <p className="mt-2 text-sm text-slate-300">
+                    Pick the best plan for your workflow. You can manage or cancel renewal anytime.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeSubscriptionPlansLightbox}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 text-xs text-slate-300 transition hover:text-slate-100"
+                  title="Close"
+                >
+                  X
+                </button>
+              </div>
+
+              <PricingSection
+                mode="modal"
+                focus="plans"
+                onCheckoutRedirect={closeSubscriptionPlansLightbox}
+                showHeader={false}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {isCheckoutSuccessModalOpen && (
         <div
           className="fixed inset-0 z-[10071] bg-black/65 backdrop-blur-[2px]"
@@ -5748,6 +6649,11 @@ export default function ChatPage() {
               </h3>
               <p className="mt-2 text-sm text-slate-300">
                 Your Stripe subscription is now active.
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                {userEmail
+                  ? `A recap email was sent to ${userEmail}.`
+                  : "A recap email was sent for this subscription."}
               </p>
 
               <div className="mt-5 grid gap-3 sm:grid-cols-2">
@@ -5792,6 +6698,93 @@ export default function ChatPage() {
                   Continue
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isBuyCreditsModalOpen && (
+        <div
+          className="fixed inset-0 z-[10073] bg-black/70 backdrop-blur-[3px]"
+          onClick={closeBuyCreditsLightbox}
+        >
+          <div className="flex min-h-full items-center justify-center p-4">
+            <div
+              className="w-full max-w-6xl max-h-[90vh] overflow-y-auto rounded-3xl border border-emerald-300/30 bg-slate-950/94 p-4 shadow-[0_0_56px_rgba(16,185,129,0.2)] backdrop-blur-xl animate-[profilePanelIn_220ms_cubic-bezier(0.22,1,0.36,1)] sm:p-6"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="mb-4 flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-100/80">
+                    Buy AI Credits
+                  </p>
+                  <h3 className="mt-1 text-xl font-semibold text-slate-100">
+                    Pick a credit pack and continue to Stripe
+                  </h3>
+                  <p className="mt-2 text-sm text-slate-300">
+                    Credits increase usage only. Subscription privileges stay unchanged.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeBuyCreditsLightbox}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 text-xs text-slate-300 transition hover:text-slate-100"
+                  title="Close"
+                >
+                  X
+                </button>
+              </div>
+
+              <CreditPacksChooser onCheckoutRedirect={closeBuyCreditsLightbox} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isCreditsTopUpSuccessModalOpen && (
+        <div
+          className="fixed inset-0 z-[10074] bg-black/60 backdrop-blur-[2px]"
+          onClick={() => setIsCreditsTopUpSuccessModalOpen(false)}
+        >
+          <div className="flex min-h-full items-center justify-center p-4">
+            <div
+              className="w-full max-w-md rounded-3xl border border-emerald-300/35 bg-slate-950/94 p-5 text-center shadow-[0_0_44px_rgba(16,185,129,0.2)] backdrop-blur-xl animate-[profilePanelIn_220ms_cubic-bezier(0.22,1,0.36,1)] sm:p-6"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-100/80">
+                {creditsTopUpApplied ? "Credits Recharged" : "Credits Update Pending"}
+              </p>
+              <h3 className="mt-2 text-xl font-semibold text-slate-100">
+                {creditsTopUpApplied
+                  ? "Your credit top-up is successful"
+                  : "Payment confirmed, waiting for credit sync"}
+              </h3>
+              <p className="mt-2 text-sm text-slate-300">
+                {creditsTopUpApplied ? (
+                  <>
+                    Available credits:{" "}
+                    <span className="font-semibold text-emerald-100">{credits ?? 0}</span>
+                  </>
+                ) : (
+                  "Your payment succeeded, but credits are not visible yet. The Stripe webhook may still be processing."
+                )}
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                {creditsTopUpApplied
+                  ? "This message closes automatically."
+                  : "If this persists after 60 seconds, verify the webhook listener and webhook secret."}
+              </p>
+              {!creditsTopUpApplied && (
+                <div className="mt-4 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setIsCreditsTopUpSuccessModalOpen(false)}
+                    className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-4 py-2 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/30"
+                  >
+                    Close
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -6037,6 +7030,139 @@ export default function ChatPage() {
 
                 <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4">
                   <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-100/80">
+                    Conversation management
+                  </p>
+                  <p className="mt-2 text-sm text-slate-400">
+                    Archive conversations from the sidebar menu. Archived chats stay read-only
+                    here until you unarchive or delete them.
+                  </p>
+
+                  <div className="mt-3 rounded-xl border border-slate-800/90 bg-slate-950/70 p-3">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                        Delete all discussions
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsDeleteAllConversationsModalOpen(true);
+                        }}
+                        disabled={deletingAllConversations}
+                        className="inline-flex items-center justify-center rounded-xl border border-red-300/45 bg-red-500/20 px-3 py-2 text-xs font-semibold text-red-100 transition hover:bg-red-500/30 disabled:opacity-60"
+                      >
+                        Delete all discussions
+                      </button>
+                    </div>
+                    <p className="mt-2 text-xs text-slate-400">
+                      This permanently removes all active and archived conversations.
+                    </p>
+                  </div>
+
+                  <div className="mt-4 rounded-xl border border-slate-800/90 bg-slate-950/70 p-3">
+                    <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                      Archived conversations
+                    </p>
+                    <div className="mt-3 max-h-72 overflow-y-auto space-y-2 pr-1">
+                      {loadingArchivedConversations ? (
+                        <p className="text-xs text-slate-400">Loading archived conversations...</p>
+                      ) : archivedConversations.length === 0 ? (
+                        <p className="text-xs text-slate-500">No archived conversations.</p>
+                      ) : (
+                        archivedConversations.map((conversation) => {
+                          const isOpen = openArchivedConversationId === conversation.id;
+                          const archivedMessages =
+                            archivedConversationMessagesById[conversation.id] ?? [];
+                          const isLoadingMessages =
+                            loadingArchivedConversationId === conversation.id;
+                          const restoring = restoringArchivedConversationId === conversation.id;
+                          const deleting = deletingArchivedConversationId === conversation.id;
+
+                          return (
+                            <div
+                              key={conversation.id}
+                              className="rounded-lg border border-slate-800 bg-slate-900/65 p-3"
+                            >
+                              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-medium text-slate-100">
+                                    {conversation.title}
+                                  </p>
+                                  <p className="mt-1 text-[11px] text-slate-500">
+                                    Archived: {formatMessageTimestamp(conversation.archived_at) || "-"}
+                                  </p>
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void handleToggleArchivedConversationRead(conversation.id);
+                                    }}
+                                    className="inline-flex items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900/85 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100"
+                                  >
+                                    {isOpen ? "Hide" : "Read"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void handleUnarchiveConversation(conversation);
+                                    }}
+                                    disabled={restoring || deleting}
+                                    className="inline-flex items-center justify-center rounded-lg border border-emerald-300/45 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                                  >
+                                    {restoring ? "Restoring..." : "Unarchive"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void handleDeleteArchivedConversation(conversation);
+                                    }}
+                                    disabled={deleting || restoring}
+                                    className="inline-flex items-center justify-center rounded-lg border border-red-300/45 bg-red-500/20 px-2.5 py-1.5 text-xs font-medium text-red-100 transition hover:bg-red-500/30 disabled:opacity-60"
+                                  >
+                                    {deleting ? "Deleting..." : "Delete"}
+                                  </button>
+                                </div>
+                              </div>
+
+                              {isOpen && (
+                                <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                                  {isLoadingMessages ? (
+                                    <p className="text-xs text-slate-400">Loading messages...</p>
+                                  ) : archivedMessages.length === 0 ? (
+                                    <p className="text-xs text-slate-500">No messages found.</p>
+                                  ) : (
+                                    <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
+                                      {archivedMessages.map((message) => (
+                                        <div
+                                          key={message.id}
+                                          className="rounded-md border border-slate-800 bg-slate-900/80 p-2"
+                                        >
+                                          <p className="text-[11px] uppercase tracking-[0.08em] text-slate-500">
+                                            {message.role}
+                                            {" · "}
+                                            {formatMessageTimestamp(message.created_at) || "-"}
+                                          </p>
+                                          <p className="mt-1 whitespace-pre-wrap text-xs text-slate-200">
+                                            {message.content && message.content.trim().length > 0
+                                              ? message.content
+                                              : "[Empty]"}
+                                          </p>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </section>
+
+                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4">
+                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-100/80">
                     Manage
                   </p>
                   <p className="mt-2 text-sm text-slate-400">
@@ -6195,11 +7321,142 @@ export default function ChatPage() {
                   </button>
                 </section>
 
+                <section className="rounded-2xl border border-red-400/40 bg-red-500/15 p-4">
+                  <p className="text-sm font-medium text-red-100">Delete account</p>
+                  <p className="mt-1 text-xs text-red-100/85">
+                    This is irreversible. All your data will be permanently deleted and your
+                    remaining credits will be lost. If you have a paid plan, subscription renewal
+                    is canceled with no refund for the current billing period.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteAccountConfirmText("");
+                      setIsDeleteAccountModalOpen(true);
+                    }}
+                    disabled={deletingAccount}
+                    className="mt-3 rounded-xl border border-red-300/45 bg-red-500/25 px-4 py-2 text-sm font-semibold text-red-50 transition hover:bg-red-500/35 disabled:opacity-60"
+                  >
+                    Delete account
+                  </button>
+                </section>
+
                 {manageStatusMessage && (
                   <p className="rounded-xl border border-emerald-300/35 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-100">
                     {manageStatusMessage}
                   </p>
                 )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isDeleteAllConversationsModalOpen && (
+        <div
+          className="fixed inset-0 z-[10081] bg-black/70 backdrop-blur-[3px]"
+          onClick={() => {
+            if (!deletingAllConversations) {
+              setIsDeleteAllConversationsModalOpen(false);
+            }
+          }}
+        >
+          <div className="flex min-h-full items-center justify-center p-4">
+            <div
+              className="w-full max-w-md rounded-3xl border border-red-300/40 bg-slate-950/95 p-5 shadow-[0_0_44px_rgba(239,68,68,0.22)] backdrop-blur-xl"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-red-100/85">
+                Confirm action
+              </p>
+              <h3 className="mt-2 text-lg font-semibold text-red-100">
+                Delete all discussions?
+              </h3>
+              <p className="mt-2 text-sm text-slate-300">
+                This permanently removes all active and archived conversations.
+              </p>
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsDeleteAllConversationsModalOpen(false)}
+                  disabled={deletingAllConversations}
+                  className="rounded-xl border border-slate-700/80 bg-slate-900/85 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleDeleteAllConversations();
+                  }}
+                  disabled={deletingAllConversations}
+                  className="rounded-xl border border-red-300/45 bg-red-500/25 px-4 py-2 text-sm font-semibold text-red-50 transition hover:bg-red-500/35 disabled:opacity-60"
+                >
+                  {deletingAllConversations ? "Deleting..." : "Delete all"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isDeleteAccountModalOpen && (
+        <div
+          className="fixed inset-0 z-[10082] bg-black/75 backdrop-blur-[4px]"
+          onClick={() => {
+            if (!deletingAccount) {
+              setIsDeleteAccountModalOpen(false);
+              setDeleteAccountConfirmText("");
+            }
+          }}
+        >
+          <div className="flex min-h-full items-center justify-center p-4">
+            <div
+              className="w-full max-w-lg rounded-3xl border border-red-300/45 bg-slate-950/96 p-5 shadow-[0_0_52px_rgba(239,68,68,0.24)] backdrop-blur-xl sm:p-6"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-red-100/90">
+                Final warning
+              </p>
+              <h3 className="mt-2 text-xl font-semibold text-red-100">
+                Delete your account permanently?
+              </h3>
+              <p className="mt-2 text-sm text-slate-300">
+                This action is irreversible. All your data will be deleted, including chats,
+                memories, usage history, and remaining credits.
+              </p>
+              <p className="mt-2 text-sm text-slate-300">
+                If you have an active paid subscription, it will be canceled to prevent future
+                renewals. The current paid period is not refunded.
+              </p>
+              <input
+                value={deleteAccountConfirmText}
+                onChange={(event) => setDeleteAccountConfirmText(event.target.value)}
+                placeholder='Type "DELETE" to confirm'
+                className="input-base mt-4 w-full rounded-xl px-3 py-2 text-sm"
+              />
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsDeleteAccountModalOpen(false);
+                    setDeleteAccountConfirmText("");
+                  }}
+                  disabled={deletingAccount}
+                  className="rounded-xl border border-slate-700/80 bg-slate-900/85 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleDeleteAccount();
+                  }}
+                  disabled={deletingAccount}
+                  className="rounded-xl border border-red-300/45 bg-red-500/30 px-4 py-2 text-sm font-semibold text-red-50 transition hover:bg-red-500/40 disabled:opacity-60"
+                >
+                  {deletingAccount ? "Deleting..." : "Delete account"}
+                </button>
               </div>
             </div>
           </div>
@@ -6219,6 +7476,10 @@ export default function ChatPage() {
           --chat-bg-soft: #ecf2fb;
           --chat-sidebar-bg: rgba(255, 255, 255, 0.94);
           --chat-fg: #0f172a;
+          --chat-fg-muted: #475569;
+          --chat-fg-subtle: #334155;
+          --chat-accent-fg: #0f766e;
+          --chat-accent-strong: #065f46;
         }
 
         .chat-theme-root[data-chat-theme="light"] .text-slate-100,
@@ -6228,13 +7489,45 @@ export default function ChatPage() {
         }
 
         .chat-theme-root[data-chat-theme="light"] .text-slate-400,
-        .chat-theme-root[data-chat-theme="light"] .text-slate-500 {
+        .chat-theme-root[data-chat-theme="light"] .text-slate-500,
+        .chat-theme-root[data-chat-theme="light"] [class*="text-slate-400/"],
+        .chat-theme-root[data-chat-theme="light"] [class*="text-slate-500/"] {
           color: #475569 !important;
         }
 
         .chat-theme-root[data-chat-theme="light"] .text-emerald-50,
-        .chat-theme-root[data-chat-theme="light"] .text-emerald-100 {
+        .chat-theme-root[data-chat-theme="light"] .text-emerald-100,
+        .chat-theme-root[data-chat-theme="light"] [class*="text-emerald-100/"] {
           color: #065f46 !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] .brand-wordmark {
+          color: var(--chat-accent-fg) !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] .conversation-date {
+          color: var(--chat-fg-muted) !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] .conversation-date-active {
+          color: var(--chat-accent-fg) !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] .subscription-summary-card {
+          background-color: rgba(255, 255, 255, 0.95) !important;
+          border-color: rgba(15, 23, 42, 0.16) !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] .subscription-label {
+          color: var(--chat-accent-fg) !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] .subscription-plan-name {
+          color: #0f172a !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] .subscription-meta {
+          color: var(--chat-fg-subtle) !important;
         }
 
         .chat-theme-root[data-chat-theme="light"] [class*="bg-slate-950"],

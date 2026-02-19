@@ -13,6 +13,23 @@ type Plan = {
   stripePriceId: string | null;
 };
 
+type CreditPack = {
+  id: string;
+  name: string;
+  credits: number;
+  priceCents: number;
+  currency: string;
+  expiresAfterDays: number;
+};
+
+const FREE_TRIAL_MESSAGES = 10;
+const DISCOVERY_FEATURES_FALLBACK = [
+  "Great for discovering the platform",
+  "Natural and human-like AI",
+  "Standard response speed",
+  "Designed for lightweight usage",
+];
+
 const toNumber = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) ? value : 0;
 
@@ -33,6 +50,15 @@ const parseFeatures = (value: unknown): string[] => {
   return value
     .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
     .filter((entry) => entry.length > 0);
+};
+
+const normalizePlanFeatures = (planId: string, features: string[]) => {
+  if (planId.toLowerCase() !== "discovery") {
+    return features;
+  }
+
+  const filtered = features.filter((feature) => !/\b(gpt-?4|4o)\b/i.test(feature));
+  return filtered.length > 0 ? filtered : DISCOVERY_FEATURES_FALLBACK;
 };
 
 const formatMoney = (priceCents: number | null, currency: string | null) => {
@@ -70,6 +96,12 @@ type PlanCardProps = {
   choosing: boolean;
   mode: "page" | "modal";
   onChoose: (planId: string) => Promise<void>;
+};
+
+type CreditPackCardProps = {
+  pack: CreditPack;
+  choosing: boolean;
+  onChoose: (packId: string) => Promise<void>;
 };
 
 function PlanCard({ plan, featured, choosing, mode, onChoose }: PlanCardProps) {
@@ -202,15 +234,63 @@ function PlanCard({ plan, featured, choosing, mode, onChoose }: PlanCardProps) {
   );
 }
 
+function CreditPackCard({ pack, choosing, onChoose }: CreditPackCardProps) {
+  const validityText =
+    pack.expiresAfterDays === 365
+      ? "Credits valid for 12 months"
+      : `Credits valid for ${pack.expiresAfterDays} days`;
+
+  return (
+    <article className="rounded-2xl border border-[var(--border)]/70 bg-[var(--surface-soft)]/55 p-5 shadow-[var(--shadow-soft)]">
+      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--accent)]">
+        Credit Pack
+      </p>
+      <h3 className="mt-2 text-xl font-semibold text-[var(--primary)]">{pack.name}</h3>
+      <p className="mt-3 text-3xl font-semibold text-[var(--primary)]">
+        {pack.credits.toLocaleString()}
+        <span className="ml-1 text-sm font-medium text-[var(--muted)]">credits</span>
+      </p>
+      <p className="mt-1 text-sm font-medium text-[var(--accent)]">
+        {formatMoney(pack.priceCents, pack.currency)}
+      </p>
+      <p className="mt-3 text-xs text-[var(--muted)]">No subscription required</p>
+      <p className="text-xs text-[var(--muted)]">{validityText}</p>
+      <button
+        type="button"
+        onClick={() => {
+          void onChoose(pack.id);
+        }}
+        disabled={choosing}
+        className="mt-4 inline-flex w-full items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm font-semibold text-[var(--primary)] transition hover:border-[var(--accent-soft)] hover:bg-[#f4ecdb] disabled:cursor-not-allowed disabled:opacity-70"
+      >
+        {choosing ? "Redirecting..." : "Buy Credits"}
+      </button>
+    </article>
+  );
+}
+
 type PricingSectionProps = {
   mode?: "page" | "modal";
+  focus?: "all" | "plans" | "packs";
+  onCheckoutRedirect?: () => void;
+  showHeader?: boolean;
 };
 
-export default function PricingSection({ mode = "page" }: PricingSectionProps) {
+export default function PricingSection({
+  mode = "page",
+  focus = "all",
+  onCheckoutRedirect,
+  showHeader = true,
+}: PricingSectionProps) {
+  const showPlans = focus !== "packs";
+  const showCreditPacks = focus !== "plans";
+  const isPacksOnly = !showPlans && showCreditPacks;
   const [plans, setPlans] = useState<Plan[]>([]);
+  const [creditPacks, setCreditPacks] = useState<CreditPack[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
   const [checkoutPlanId, setCheckoutPlanId] = useState<string | null>(null);
+  const [checkoutPackId, setCheckoutPackId] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -219,13 +299,20 @@ export default function PricingSection({ mode = "page" }: PricingSectionProps) {
       setLoading(true);
       setErrorMessage("");
 
-      const plansResult = await supabase
-        .from("subscription_plans")
-        .select(
-          "id, display_name, monthly_credits, price_cents, currency, features, stripe_price_id"
-        )
-        .eq("active", true)
-        .order("price_cents", { ascending: true });
+      const [plansResult, creditPacksResult] = await Promise.all([
+        supabase
+          .from("subscription_plans")
+          .select(
+            "id, display_name, monthly_credits, price_cents, currency, features, stripe_price_id"
+          )
+          .eq("active", true)
+          .order("price_cents", { ascending: true }),
+        supabase
+          .from("credit_packs_store")
+          .select("id, name, credits, price_cents, currency, expires_after_days")
+          .eq("active", true)
+          .order("price_cents", { ascending: true }),
+      ]);
 
       if (!isMounted) {
         return;
@@ -251,7 +338,7 @@ export default function PricingSection({ mode = "page" }: PricingSectionProps) {
               monthlyCredits: toNumber(row.monthly_credits),
               priceCents: typeof row.price_cents === "number" ? row.price_cents : null,
               currency: typeof row.currency === "string" ? row.currency : null,
-              features: parseFeatures(row.features),
+              features: normalizePlanFeatures(id, parseFeatures(row.features)),
               stripePriceId:
                 typeof row.stripe_price_id === "string" ? row.stripe_price_id : null,
             } as Plan;
@@ -267,6 +354,43 @@ export default function PricingSection({ mode = "page" }: PricingSectionProps) {
             return leftPrice - rightPrice;
           })
         );
+      }
+
+      if (creditPacksResult.error) {
+        setErrorMessage((current) => current || creditPacksResult.error.message);
+        setCreditPacks([]);
+      } else {
+        const parsedPacks = ((creditPacksResult.data as Record<string, unknown>[] | null) ?? [])
+          .map((row) => {
+            const id = typeof row.id === "string" ? row.id : null;
+            if (!id) {
+              return null;
+            }
+
+            const priceCents = toNumber(row.price_cents);
+            const credits = toNumber(row.credits);
+            const expiresAfterDays = toNumber(row.expires_after_days) || 365;
+            const currency =
+              typeof row.currency === "string" && row.currency.trim().length > 0
+                ? row.currency
+                : "eur";
+            const name =
+              typeof row.name === "string" && row.name.trim().length > 0
+                ? row.name
+                : "Credit Pack";
+
+            return {
+              id,
+              name,
+              credits,
+              priceCents,
+              currency,
+              expiresAfterDays,
+            } as CreditPack;
+          })
+          .filter((pack): pack is CreditPack => pack !== null && pack.credits > 0);
+
+        setCreditPacks(parsedPacks);
       }
 
       setLoading(false);
@@ -324,6 +448,7 @@ export default function PricingSection({ mode = "page" }: PricingSectionProps) {
       }
 
       if (typeof window !== "undefined") {
+        onCheckoutRedirect?.();
         window.location.href = payload.url;
       }
     } catch (error) {
@@ -332,6 +457,62 @@ export default function PricingSection({ mode = "page" }: PricingSectionProps) {
       setErrorMessage(message);
     } finally {
       setCheckoutPlanId(null);
+    }
+  };
+
+  const handleChooseCreditPack = async (packId: string) => {
+    if (checkoutPackId) {
+      return;
+    }
+
+    setCheckoutPackId(packId);
+    setErrorMessage("");
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.access_token) {
+        if (typeof window !== "undefined") {
+          window.location.href = `/signup?pack=${encodeURIComponent(packId)}`;
+        }
+        return;
+      }
+
+      const response = await fetch("/api/credits/checkout", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ pack_id: packId }),
+      });
+
+      const payload = (await response.json()) as { url?: string; error?: string };
+      if (!response.ok) {
+        throw new Error(payload.error || "Unable to create credit pack checkout session.");
+      }
+
+      if (!payload.url) {
+        throw new Error("Missing checkout URL.");
+      }
+
+      if (typeof window !== "undefined") {
+        onCheckoutRedirect?.();
+        window.location.href = payload.url;
+      }
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Failed to start credit pack checkout.";
+      setErrorMessage(message);
+    } finally {
+      setCheckoutPackId(null);
     }
   };
 
@@ -345,29 +526,46 @@ export default function PricingSection({ mode = "page" }: PricingSectionProps) {
       id={mode === "page" ? "pricing" : undefined}
       className={mode === "page" ? "mt-10" : "mt-0"}
     >
-      <div className="mb-8 text-center">
-        <p
-          className={`text-xs font-semibold uppercase tracking-[0.16em] ${
-            mode === "modal" ? "text-emerald-200/80" : "text-[var(--accent)]"
-          }`}
-        >
-          Pricing
-        </p>
-        <h2
-          className={`mt-2 text-3xl font-semibold ${
-            mode === "modal" ? "text-slate-100" : "text-[var(--primary)]"
-          }`}
-        >
-          Choose the plan that matches your workflow
-        </h2>
-        <p
-          className={`mx-auto mt-3 max-w-2xl text-sm ${
-            mode === "modal" ? "text-slate-300" : "text-[var(--muted)]"
-          }`}
-        >
-          Transparent credits, clear limits, and premium performance for serious usage.
-        </p>
-      </div>
+      {showHeader && (
+        <div className="mb-8 text-center">
+          <p
+            className={`text-xs font-semibold uppercase tracking-[0.16em] ${
+              mode === "modal" ? "text-emerald-200/80" : "text-[var(--accent)]"
+            }`}
+          >
+            {isPacksOnly ? "Credit Packs" : "Pricing"}
+          </p>
+          <h2
+            className={`mt-2 text-3xl font-semibold ${
+              mode === "modal" ? "text-slate-100" : "text-[var(--primary)]"
+            }`}
+          >
+            {isPacksOnly
+              ? "Choose the credit pack that fits your usage"
+              : "Choose the plan that matches your workflow"}
+          </h2>
+          <p
+            className={`mx-auto mt-3 max-w-2xl text-sm ${
+              mode === "modal" ? "text-slate-300" : "text-[var(--muted)]"
+            }`}
+          >
+            {isPacksOnly
+              ? "Top up your credits without changing your subscription privileges."
+              : "Transparent credits, clear limits, and premium performance for serious usage."}
+          </p>
+          {showPlans && (
+            <div
+              className={`mx-auto mt-4 max-w-2xl rounded-2xl border px-4 py-3 text-sm ${
+                mode === "modal"
+                  ? "border-emerald-300/35 bg-emerald-500/10 text-emerald-50"
+                  : "border-emerald-500/35 bg-emerald-50/80 text-emerald-900"
+              }`}
+            >
+              Free trial: {FREE_TRIAL_MESSAGES} messages to explore the experience.
+            </div>
+          )}
+        </div>
+      )}
 
       {loading ? (
         <p
@@ -412,6 +610,29 @@ export default function PricingSection({ mode = "page" }: PricingSectionProps) {
               {allPlansUnavailable
                 ? "Aucun plan n'est relié à Stripe. Renseigne stripe_price_id pour chaque plan."
                 : `${unavailableCount} plan(s) non disponible(s): stripe_price_id manquant.`}
+            </div>
+          )}
+
+          {mode === "page" && creditPacks.length > 0 && (
+            <div id="credit-packs" className="mt-10">
+              <div className="mb-4 text-center">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--accent)]/90">
+                  Need More Credits?
+                </p>
+                <p className="mt-2 text-sm text-[var(--muted)]">
+                  Add usage fuel without changing your subscription privileges.
+                </p>
+              </div>
+              <div className="grid gap-4 md:grid-cols-3">
+                {creditPacks.map((pack) => (
+                  <CreditPackCard
+                    key={pack.id}
+                    pack={pack}
+                    choosing={checkoutPackId === pack.id}
+                    onChoose={handleChooseCreditPack}
+                  />
+                ))}
+              </div>
             </div>
           )}
         </>

@@ -7,10 +7,13 @@ import {
   FREE_TRIAL_MESSAGE_LIMIT,
 } from "@/lib/server/billing";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
+import { consumeSharedRateLimit } from "@/lib/server/rate-limit";
 
 export const runtime = "nodejs";
 
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const REQUEST_LIMIT = 10;
+const WINDOW_MS = 60_000;
 const TRANSCRIPTION_MODEL =
   process.env.OPENAI_TRANSCRIBE_MODEL ?? "gpt-4o-mini-transcribe";
 const TRANSCRIPTION_FALLBACK_MODEL = "whisper-1";
@@ -51,6 +54,46 @@ export async function POST(request: Request) {
   const { user } = await getAuthenticatedUserFromRequest(request);
   if (!user) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  }
+
+  let rateLimitDecision: Awaited<ReturnType<typeof consumeSharedRateLimit>>;
+  try {
+    rateLimitDecision = await consumeSharedRateLimit({
+      scope: "transcribe.post",
+      key: user.id,
+      limit: REQUEST_LIMIT,
+      windowSeconds: Math.floor(WINDOW_MS / 1000),
+    });
+  } catch {
+    return NextResponse.json(
+      { error: "Rate limiter unavailable. Try again shortly." },
+      { status: 503 }
+    );
+  }
+
+  if (!rateLimitDecision.allowed) {
+    const retryAfterSeconds = (() => {
+      if (!rateLimitDecision.resetAt) {
+        return Math.floor(WINDOW_MS / 1000);
+      }
+
+      const resetAtMs = Date.parse(rateLimitDecision.resetAt);
+      if (Number.isNaN(resetAtMs)) {
+        return Math.floor(WINDOW_MS / 1000);
+      }
+
+      return Math.max(1, Math.ceil((resetAtMs - Date.now()) / 1000));
+    })();
+
+    const response = NextResponse.json(
+      {
+        error: "Rate limit exceeded. Try again in a minute.",
+        retry_after_seconds: retryAfterSeconds,
+      },
+      { status: 429 }
+    );
+    response.headers.set("Retry-After", retryAfterSeconds.toString());
+    return response;
   }
 
   try {

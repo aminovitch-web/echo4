@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import OAuthProviderButton from "@/components/oauth-provider-button";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -102,13 +103,13 @@ export default function SignupPage() {
     setLoading(false);
   };
 
-  const handleGoogleSignup = async () => {
+  const handleOAuthSignup = async (provider: "google" | "apple") => {
     setLoading(true);
     setSuccessMessage("");
     setErrorMessage("");
 
     const { error } = await supabase.auth.signInWithOAuth({
-      provider: "google",
+      provider,
       options: {
         redirectTo: resolveRedirectUrl(),
       },
@@ -221,16 +222,28 @@ export default function SignupPage() {
               {loading ? "Creating account..." : "Sign up"}
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                void handleGoogleSignup();
-              }}
-              disabled={loading}
-              className="btn-secondary w-full rounded-xl px-4 py-3 text-base font-medium transition disabled:cursor-not-allowed disabled:opacity-70"
-            >
-              Continue with Google
-            </button>
+            <div className="flex items-center gap-3 text-xs uppercase tracking-[0.14em] text-[var(--muted)]">
+              <span className="h-px flex-1 bg-[var(--border)]" />
+              <span>Or continue with</span>
+              <span className="h-px flex-1 bg-[var(--border)]" />
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <OAuthProviderButton
+                provider="google"
+                disabled={loading}
+                onClick={() => {
+                  void handleOAuthSignup("google");
+                }}
+              />
+              <OAuthProviderButton
+                provider="apple"
+                disabled={loading}
+                onClick={() => {
+                  void handleOAuthSignup("apple");
+                }}
+              />
+            </div>
           </form>
 
           {successMessage && (

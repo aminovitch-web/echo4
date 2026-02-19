@@ -6,6 +6,7 @@ import {
   consumeSubscriptionCredit,
   ensureUserBootstrap,
   FREE_TRIAL_MESSAGE_LIMIT,
+  isModelAllowedForAccess,
 } from "@/lib/server/billing";
 import {
   loadChatMemoryContext,
@@ -582,13 +583,16 @@ export async function POST(request: Request) {
 
   if (accessDecision.enforcedModel) {
     selectedModel = accessDecision.enforcedModel;
+  } else if (!isModelAllowedForAccess(selectedModel, accessDecision)) {
+    selectedModel = accessDecision.allowedModels[0] ?? selectedModel;
   }
 
   let remainingCreditsAfterDebit = accessDecision.creditsRemaining ?? null;
 
   if (
     accessDecision.reason === "active_subscription" ||
-    accessDecision.reason === "trial"
+    accessDecision.reason === "trial" ||
+    accessDecision.reason === "credit_pack"
   ) {
     try {
       remainingCreditsAfterDebit = await consumeSubscriptionCredit(user.id, 1);
@@ -723,7 +727,7 @@ export async function POST(request: Request) {
     const { data: existingConversation, error: existingConversationError } =
       await dbClient
         .from("conversations")
-        .select("id, title, created_at")
+        .select("id, title, created_at, is_archived")
         .eq("id", conversationId)
         .eq("user_id", user.id)
         .maybeSingle();
@@ -739,6 +743,13 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: "Conversation not found." },
         { status: 404 }
+      );
+    }
+
+    if ((existingConversation as { is_archived?: boolean | null }).is_archived) {
+      return NextResponse.json(
+        { error: "This conversation is archived. Unarchive it before sending messages." },
+        { status: 409 }
       );
     }
 

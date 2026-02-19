@@ -6,6 +6,7 @@ import {
   consumeSubscriptionCredit,
   ensureUserBootstrap,
   FREE_TRIAL_MESSAGE_LIMIT,
+  isModelAllowedForAccess,
 } from "@/lib/server/billing";
 import {
   loadChatMemoryContext,
@@ -19,12 +20,15 @@ import {
   CHAT_GENERATION_TOP_P,
   parseSelectedModel,
 } from "@/lib/server/chat-prompt";
+import { consumeSharedRateLimit } from "@/lib/server/rate-limit";
 
 export const runtime = "nodejs";
 
 const CONTEXT_CHAR_LIMIT = 12_000;
 const RECENT_MESSAGES_LIMIT = 18;
 const MESSAGE_CHAR_LIMIT = 15_000;
+const REQUEST_LIMIT = 20;
+const WINDOW_MS = 60_000;
 
 type EditAndRegenerateBody = {
   conversation_id?: unknown;
@@ -35,6 +39,7 @@ type EditAndRegenerateBody = {
 
 type ConversationRow = {
   id: string;
+  is_archived?: boolean | null;
 };
 
 type MessageRow = {
@@ -118,6 +123,46 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
 
+  let rateLimitDecision: Awaited<ReturnType<typeof consumeSharedRateLimit>>;
+  try {
+    rateLimitDecision = await consumeSharedRateLimit({
+      scope: "chat.edit.post",
+      key: user.id,
+      limit: REQUEST_LIMIT,
+      windowSeconds: Math.floor(WINDOW_MS / 1000),
+    });
+  } catch {
+    return NextResponse.json(
+      { error: "Rate limiter unavailable. Try again shortly." },
+      { status: 503 }
+    );
+  }
+
+  if (!rateLimitDecision.allowed) {
+    const retryAfterSeconds = (() => {
+      if (!rateLimitDecision.resetAt) {
+        return Math.floor(WINDOW_MS / 1000);
+      }
+
+      const resetAtMs = Date.parse(rateLimitDecision.resetAt);
+      if (Number.isNaN(resetAtMs)) {
+        return Math.floor(WINDOW_MS / 1000);
+      }
+
+      return Math.max(1, Math.ceil((resetAtMs - Date.now()) / 1000));
+    })();
+
+    const response = NextResponse.json(
+      {
+        error: "Rate limit exceeded. Try again in a minute.",
+        retry_after_seconds: retryAfterSeconds,
+      },
+      { status: 429 }
+    );
+    response.headers.set("Retry-After", retryAfterSeconds.toString());
+    return response;
+  }
+
   try {
     await ensureUserBootstrap(user.id, user.email ?? null);
   } catch {
@@ -153,13 +198,16 @@ export async function POST(request: Request) {
 
   if (accessDecision.enforcedModel) {
     selectedModel = accessDecision.enforcedModel;
+  } else if (!isModelAllowedForAccess(selectedModel, accessDecision)) {
+    selectedModel = accessDecision.allowedModels[0] ?? selectedModel;
   }
 
   let remainingCreditsAfterDebit = accessDecision.creditsRemaining ?? null;
 
   if (
     accessDecision.reason === "active_subscription" ||
-    accessDecision.reason === "trial"
+    accessDecision.reason === "trial" ||
+    accessDecision.reason === "credit_pack"
   ) {
     try {
       remainingCreditsAfterDebit = await consumeSubscriptionCredit(user.id, 1);
@@ -202,7 +250,7 @@ export async function POST(request: Request) {
 
   const { data: conversationRow, error: conversationError } = await dbClient
     .from("conversations")
-    .select("id")
+    .select("id, is_archived")
     .eq("id", conversationId)
     .eq("user_id", user.id)
     .maybeSingle();
@@ -213,6 +261,13 @@ export async function POST(request: Request) {
 
   if (!(conversationRow as ConversationRow | null)?.id) {
     return NextResponse.json({ error: "Conversation not found." }, { status: 404 });
+  }
+
+  if ((conversationRow as ConversationRow | null)?.is_archived) {
+    return NextResponse.json(
+      { error: "This conversation is archived. Unarchive it before editing/regenerating." },
+      { status: 409 }
+    );
   }
 
   const { data: historyRows, error: historyError } = await dbClient

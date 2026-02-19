@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import OAuthProviderButton from "@/components/oauth-provider-button";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -12,6 +13,18 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+
+  const resolveRedirectUrl = () => {
+    if (typeof window !== "undefined") {
+      return `${window.location.origin}/chat`;
+    }
+
+    if (process.env.NEXT_PUBLIC_APP_URL) {
+      return `${process.env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "")}/chat`;
+    }
+
+    return undefined;
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -66,6 +79,23 @@ export default function LoginPage() {
     }
 
     router.replace("/chat");
+  };
+
+  const handleOAuthLogin = async (provider: "google" | "apple") => {
+    setLoading(true);
+    setErrorMessage("");
+
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: {
+        redirectTo: resolveRedirectUrl(),
+      },
+    });
+
+    if (error) {
+      setErrorMessage(error.message);
+      setLoading(false);
+    }
   };
 
   if (checkingSession) {
@@ -147,9 +177,17 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label htmlFor="password" className="mb-2 block text-sm font-medium text-[var(--muted)]">
-                Password
-              </label>
+              <div className="mb-2 flex items-center justify-between">
+                <label htmlFor="password" className="block text-sm font-medium text-[var(--muted)]">
+                  Password
+                </label>
+                <Link
+                  href="/forgot-password"
+                  className="text-xs font-medium text-[var(--accent)] transition hover:text-[var(--primary)]"
+                >
+                  Forgot password?
+                </Link>
+              </div>
               <input
                 id="password"
                 type="password"
@@ -167,6 +205,29 @@ export default function LoginPage() {
             >
               {loading ? "Logging in..." : "Log in"}
             </button>
+
+            <div className="flex items-center gap-3 text-xs uppercase tracking-[0.14em] text-[var(--muted)]">
+              <span className="h-px flex-1 bg-[var(--border)]" />
+              <span>Or continue with</span>
+              <span className="h-px flex-1 bg-[var(--border)]" />
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <OAuthProviderButton
+                provider="google"
+                disabled={loading}
+                onClick={() => {
+                  void handleOAuthLogin("google");
+                }}
+              />
+              <OAuthProviderButton
+                provider="apple"
+                disabled={loading}
+                onClick={() => {
+                  void handleOAuthLogin("apple");
+                }}
+              />
+            </div>
           </form>
 
           {errorMessage && (

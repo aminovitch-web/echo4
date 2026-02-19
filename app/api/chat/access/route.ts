@@ -39,6 +39,7 @@ export async function GET(request: Request) {
           }
         : null,
       enforced_model: accessDecision.enforcedModel,
+      allowed_models: accessDecision.allowedModels,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to load access state.";

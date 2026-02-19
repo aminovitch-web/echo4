@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
-import { applyPlanMonthlyCredits } from "@/lib/server/billing";
-import { sendSubscriptionReceiptEmail } from "@/lib/server/billing-email";
+import { applyPlanMonthlyCredits, grantCreditPackPurchase } from "@/lib/server/billing";
+import {
+  sendCreditPackReceiptEmail,
+  sendSubscriptionReceiptEmail,
+} from "@/lib/server/billing-email";
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
 import { getStripeClient, getStripeWebhookSecret } from "@/lib/server/stripe";
 
@@ -20,6 +23,13 @@ type UpsertSubscriptionInput = {
 type PlanDetails = {
   id: string;
   displayName: string | null;
+  priceCents: number | null;
+  currency: string | null;
+};
+
+type CreditPackDetails = {
+  id: string;
+  name: string | null;
   priceCents: number | null;
   currency: string | null;
 };
@@ -73,6 +83,41 @@ const getWebhookErrorMessage = (error: unknown) => {
 
   if (typeof error === "string" && error.trim().length > 0) {
     return truncateErrorMessage(error.trim());
+  }
+
+  if (error && typeof error === "object") {
+    const maybeError = error as {
+      code?: unknown;
+      message?: unknown;
+      details?: unknown;
+      hint?: unknown;
+    };
+
+    const structuredParts = [
+      typeof maybeError.code === "string" ? `code=${maybeError.code}` : null,
+      typeof maybeError.message === "string" && maybeError.message.trim().length > 0
+        ? maybeError.message.trim()
+        : null,
+      typeof maybeError.details === "string" && maybeError.details.trim().length > 0
+        ? `details=${maybeError.details.trim()}`
+        : null,
+      typeof maybeError.hint === "string" && maybeError.hint.trim().length > 0
+        ? `hint=${maybeError.hint.trim()}`
+        : null,
+    ].filter((part): part is string => part !== null);
+
+    if (structuredParts.length > 0) {
+      return truncateErrorMessage(structuredParts.join(" | "));
+    }
+
+    try {
+      const serialized = JSON.stringify(error);
+      if (serialized && serialized !== "{}") {
+        return truncateErrorMessage(serialized);
+      }
+    } catch {
+      // no-op
+    }
   }
 
   return "Unknown webhook processing failure.";
@@ -140,6 +185,33 @@ const getPlanDetailsById = async (planId: string): Promise<PlanDetails | null> =
   return {
     id: data.id,
     displayName: typeof data.display_name === "string" ? data.display_name : null,
+    priceCents: typeof data.price_cents === "number" ? data.price_cents : null,
+    currency: typeof data.currency === "string" ? data.currency : null,
+  };
+};
+
+const getCreditPackDetailsById = async (
+  packId: string
+): Promise<CreditPackDetails | null> => {
+  const adminClient = getSupabaseAdminClient();
+
+  const { data, error } = await adminClient
+    .from("credit_packs_store")
+    .select("id, name, price_cents, currency")
+    .eq("id", packId)
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  if (!data || typeof data.id !== "string") {
+    return null;
+  }
+
+  return {
+    id: data.id,
+    name: typeof data.name === "string" ? data.name : null,
     priceCents: typeof data.price_cents === "number" ? data.price_cents : null,
     currency: typeof data.currency === "string" ? data.currency : null,
   };
@@ -372,12 +444,82 @@ const updateSubscriptionToCanceled = async (
 };
 
 const handleCheckoutCompleted = async (session: Stripe.Checkout.Session) => {
+  const stripe = getStripeClient();
+
+  if (session.mode === "payment") {
+    const checkoutType = getStringValue(session.metadata?.checkout_type);
+    if (checkoutType !== "credit_pack") {
+      return;
+    }
+
+    let userId =
+      getStringValue(session.metadata?.user_id) ??
+      getStringValue(session.client_reference_id);
+    let packId = getStringValue(session.metadata?.pack_id);
+
+    if ((!userId || !packId) && session.payment_intent) {
+      const paymentIntentId = getStripeObjectId(session.payment_intent);
+      if (paymentIntentId) {
+        const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
+        userId = userId ?? getStringValue(paymentIntent.metadata?.user_id);
+        packId = packId ?? getStringValue(paymentIntent.metadata?.pack_id);
+      }
+    }
+
+    if (!userId || !packId) {
+      throw new Error("Missing user_id or pack_id in credit pack checkout session.");
+    }
+
+    const grantResult = await grantCreditPackPurchase(userId, packId);
+    console.info("Credit pack granted from webhook", {
+      eventId: session.id,
+      userId,
+      packId,
+      purchaseId: grantResult.purchaseId,
+      creditsGranted: grantResult.creditsGranted,
+      creditsRemaining: grantResult.creditsRemaining,
+    });
+
+    const packDetails = await getCreditPackDetailsById(packId);
+    const recipientEmail =
+      getStringValue(session.customer_details?.email) ??
+      getStringValue(session.customer_email) ??
+      (await getUserEmailById(userId));
+
+    try {
+      await sendCreditPackReceiptEmail({
+        toEmail: recipientEmail ?? "",
+        packName: packDetails?.name ?? packId,
+        creditsGranted: grantResult.creditsGranted,
+        totalCredits: grantResult.creditsRemaining,
+        amountCents:
+          typeof session.amount_total === "number"
+            ? session.amount_total
+            : packDetails?.priceCents ?? null,
+        currency:
+          typeof session.currency === "string"
+            ? session.currency
+            : packDetails?.currency ?? null,
+        expiresAt: grantResult.expiresAt,
+        manageUrl: getManageSubscriptionUrl(),
+      });
+    } catch (emailError) {
+      console.error("Failed to send credit pack receipt email", {
+        sessionId: session.id,
+        userId,
+        packId,
+        recipientEmail,
+        error: getWebhookErrorMessage(emailError),
+      });
+    }
+    return;
+  }
+
   const stripeSubscriptionId = getStripeObjectId(session.subscription);
   if (!stripeSubscriptionId) {
     return;
   }
 
-  const stripe = getStripeClient();
   const subscription = await stripe.subscriptions.retrieve(stripeSubscriptionId);
   const period = getSubscriptionPeriod(subscription);
 
@@ -439,7 +581,13 @@ const handleCheckoutCompleted = async (session: Stripe.Checkout.Session) => {
       manageUrl: getManageSubscriptionUrl(),
     });
   } catch (emailError) {
-    console.error("Failed to send subscription receipt email", emailError);
+    console.error("Failed to send subscription receipt email", {
+      sessionId: session.id,
+      userId,
+      planId,
+      recipientEmail,
+      error: getWebhookErrorMessage(emailError),
+    });
   }
 };
 
@@ -587,6 +735,12 @@ export async function POST(request: Request) {
 
       await markStripeWebhookEventProcessed(event);
     } catch (processingError) {
+      console.error("Stripe webhook processing error", {
+        eventId: event.id,
+        eventType: event.type,
+        error:
+          processingError instanceof Error ? processingError.message : processingError,
+      });
       try {
         await markStripeWebhookEventFailed(event, processingError);
       } catch (markFailedError) {
@@ -597,6 +751,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ received: true });
   } catch (error) {
+    console.error("Stripe webhook fatal error", error);
     const message = error instanceof Error ? error.message : "Webhook handling failed.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
