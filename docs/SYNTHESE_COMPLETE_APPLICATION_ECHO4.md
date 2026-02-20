@@ -346,6 +346,40 @@ Variables critiques utilisees dans le code:
 4. Suppression `auth.users`.
 5. Log system event `account_deleted`.
 
+## 11. Suite E2E critique integree
+
+Infrastructure ajoutee:
+
+- `playwright.config.ts`
+- Scripts npm:
+  - `npm run test:e2e`
+  - `npm run test:e2e:headed`
+  - `npm run test:e2e:ui`
+  - `npm run test:e2e:install`
+- Helpers:
+  - `tests/e2e/helpers/env.ts`
+  - `tests/e2e/helpers/supabase.ts`
+- Documentation:
+  - `tests/e2e/README.md`
+  - `.env.e2e.example`
+
+Scenarios couverts:
+
+- `tests/e2e/auth-signup-login.spec.ts`
+  - signup
+  - login + redirection `/chat`
+- `tests/e2e/billing-webhook.spec.ts`
+  - endpoint checkout abonnement
+  - endpoint checkout credits
+  - webhook Stripe signe + replay idempotent
+- `tests/e2e/credits-and-account.spec.ts`
+  - decrement credits audite + validation ledger
+  - suppression compte + archive legale
+- `tests/e2e/admin-actions.spec.ts`
+  - session super_admin
+  - actions admin critiques utilisateur
+  - toggles system settings + audit logs
+
 ---
 
 Document genere automatiquement a partir de la codebase courante (routes `app/**`, API `app/api/**`, migrations `supabase/sql/**`).

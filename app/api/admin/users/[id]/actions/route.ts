@@ -167,6 +167,32 @@ const getProfileAdminControls = async (userId: string) => {
 const getAppUrl = () =>
   (process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
 
+const isLegacyInvalidateSessionsTypeMismatchError = (error: unknown) => {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+
+  const maybeError = error as {
+    code?: string;
+    message?: string;
+    details?: string | null;
+    hint?: string | null;
+  };
+
+  if (maybeError.code !== "42883") {
+    return false;
+  }
+
+  const text = [maybeError.message ?? "", maybeError.details ?? "", maybeError.hint ?? ""]
+    .join(" ")
+    .toLowerCase();
+
+  return (
+    text.includes("operator does not exist") &&
+    text.includes("character varying = uuid")
+  );
+};
+
 export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
@@ -673,7 +699,12 @@ export async function POST(
           p_user_id: userId,
         }
       );
-      if (invalidateSessionsError) {
+      const skippedAuthTableInvalidation = Boolean(
+        invalidateSessionsError &&
+          isLegacyInvalidateSessionsTypeMismatchError(invalidateSessionsError)
+      );
+
+      if (invalidateSessionsError && !skippedAuthTableInvalidation) {
         throw invalidateSessionsError;
       }
 
@@ -695,7 +726,10 @@ export async function POST(
         targetUserId: userId,
         payloadBefore: { session_version: before.session_version },
         payloadAfter: { session_version: nextSessionVersion },
-        metadata: { reason },
+        metadata: {
+          reason,
+          auth_table_invalidation_skipped: skippedAuthTableInvalidation,
+        },
         request,
       });
 
@@ -703,6 +737,7 @@ export async function POST(
         ok: true,
         action,
         session_version: nextSessionVersion,
+        auth_table_invalidation_skipped: skippedAuthTableInvalidation,
       });
     }
 
@@ -747,7 +782,23 @@ export async function POST(
 
     return NextResponse.json({ error: "Unsupported action." }, { status: 400 });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Failed to execute admin action.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const maybeError =
+      error && typeof error === "object"
+        ? (error as { message?: string; details?: string | null; code?: string | null })
+        : null;
+    const message =
+      error instanceof Error
+        ? error.message
+        : maybeError?.message ??
+          maybeError?.details ??
+          "Failed to execute admin action.";
+    return NextResponse.json(
+      {
+        error: message,
+        code: maybeError?.code ?? null,
+        details: maybeError?.details ?? null,
+      },
+      { status: 500 }
+    );
   }
 }

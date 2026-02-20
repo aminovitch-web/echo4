@@ -126,10 +126,11 @@ export async function POST(request: Request) {
     void safeLogSystemEvent({
       eventType: "account_deleted",
       severity: "warning",
-      userId: user.id,
-      actorUserId: user.id,
+      userId: null,
+      actorUserId: null,
       route: "api/account/delete",
       payload: {
+        deleted_user_id: user.id,
         archive_id: typeof archiveId === "string" ? archiveId : null,
       },
     });

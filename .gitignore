@@ -12,6 +12,8 @@
 
 # testing
 /coverage
+/playwright-report/
+/test-results/
 
 # next.js
 /.next/
@@ -33,6 +35,7 @@ stripe-listen.log
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.e2e.example
 
 # vercel
 .vercel
