@@ -14,6 +14,32 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
+  const logSecurityEvent = async (input: {
+    eventType: "login_success" | "login_failed";
+    metadata?: Record<string, unknown>;
+    accessToken?: string | null;
+  }) => {
+    try {
+      await fetch("/api/security/events", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(input.accessToken
+            ? {
+                Authorization: `Bearer ${input.accessToken}`,
+              }
+            : {}),
+        },
+        body: JSON.stringify({
+          event_type: input.eventType,
+          metadata: input.metadata ?? {},
+        }),
+      });
+    } catch {
+      // no-op
+    }
+  };
+
   const resolveRedirectUrl = () => {
     if (typeof window !== "undefined") {
       return `${window.location.origin}/chat`;
@@ -70,13 +96,29 @@ export default function LoginPage() {
     setLoading(true);
     setErrorMessage("");
 
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
 
     if (error) {
+      void logSecurityEvent({
+        eventType: "login_failed",
+        metadata: {
+          method: "password",
+          email,
+          reason: error.message,
+        },
+      });
       setErrorMessage(error.message);
       setLoading(false);
       return;
     }
+
+    void logSecurityEvent({
+      eventType: "login_success",
+      accessToken: data.session?.access_token ?? null,
+      metadata: {
+        method: "password",
+      },
+    });
 
     router.replace("/chat");
   };
@@ -93,6 +135,13 @@ export default function LoginPage() {
     });
 
     if (error) {
+      void logSecurityEvent({
+        eventType: "login_failed",
+        metadata: {
+          method: provider,
+          reason: error.message,
+        },
+      });
       setErrorMessage(error.message);
       setLoading(false);
     }

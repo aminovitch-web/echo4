@@ -25,6 +25,31 @@ export default function ResetPasswordPage() {
   const [successMessage, setSuccessMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
+  const logSecurityEvent = async (input: {
+    metadata?: Record<string, unknown>;
+    accessToken?: string | null;
+  }) => {
+    try {
+      await fetch("/api/security/events", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(input.accessToken
+            ? {
+                Authorization: `Bearer ${input.accessToken}`,
+              }
+            : {}),
+        },
+        body: JSON.stringify({
+          event_type: "password_reset",
+          metadata: input.metadata ?? {},
+        }),
+      });
+    } catch {
+      // no-op
+    }
+  };
+
   useEffect(() => {
     let isMounted = true;
 
@@ -149,10 +174,27 @@ export default function ResetPasswordPage() {
     const { error } = await supabase.auth.updateUser({ password });
 
     if (error) {
+      void logSecurityEvent({
+        metadata: {
+          outcome: "password_update_failed",
+          reason: error.message,
+        },
+      });
       setErrorMessage(error.message);
       setLoading(false);
       return;
     }
+
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    void logSecurityEvent({
+      accessToken: session?.access_token ?? null,
+      metadata: {
+        outcome: "password_updated",
+      },
+    });
 
     setSuccessMessage("Password updated successfully. Redirecting to dashboard...");
     setLoading(false);

@@ -8,6 +8,13 @@ import {
 } from "@/lib/server/billing";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
 import { consumeSharedRateLimit } from "@/lib/server/rate-limit";
+import {
+  recordAiRequestMetric,
+  safeLogSystemEvent,
+  touchUserLastActivity,
+} from "@/lib/server/admin-observability";
+import { logSecurityEvent } from "@/lib/server/admin";
+import { createAiDisabledResponse, getSystemSettings } from "@/lib/server/system-settings";
 
 export const runtime = "nodejs";
 
@@ -51,6 +58,11 @@ export async function POST(request: Request) {
     );
   }
 
+  const systemSettings = await getSystemSettings();
+  if (!systemSettings.aiRequestsEnabled) {
+    return createAiDisabledResponse(systemSettings);
+  }
+
   const { user } = await getAuthenticatedUserFromRequest(request);
   if (!user) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
@@ -85,6 +97,17 @@ export async function POST(request: Request) {
       return Math.max(1, Math.ceil((resetAtMs - Date.now()) / 1000));
     })();
 
+    void logSecurityEvent({
+      eventType: "suspicious_activity",
+      userId: user.id,
+      request,
+      metadata: {
+        route: "api/transcribe",
+        reason: "rate_limit_exceeded",
+        retry_after_seconds: retryAfterSeconds,
+      },
+    });
+
     const response = NextResponse.json(
       {
         error: "Rate limit exceeded. Try again in a minute.",
@@ -105,6 +128,8 @@ export async function POST(request: Request) {
     );
   }
 
+  void touchUserLastActivity(user.id);
+
   let accessDecision: Awaited<ReturnType<typeof canUserSendMessage>>;
 
   try {
@@ -117,6 +142,29 @@ export async function POST(request: Request) {
   }
 
   if (!accessDecision.allowed) {
+    if (accessDecision.reason === "credits_locked") {
+      return NextResponse.json(
+        {
+          error: "Your credits are currently locked. Contact support.",
+          code: "CREDITS_LOCKED",
+          credits_locked: true,
+        },
+        { status: 403 }
+      );
+    }
+
+    if (accessDecision.reason === "daily_credit_cap_exceeded") {
+      return NextResponse.json(
+        {
+          error: "Daily credit cap reached for this account.",
+          code: "DAILY_CREDIT_CAP_EXCEEDED",
+          daily_credit_cap: accessDecision.dailyCreditCap,
+          daily_credits_used: accessDecision.dailyCreditsUsed,
+        },
+        { status: 429 }
+      );
+    }
+
     return NextResponse.json(
       {
         error: "Upgrade to continue using GPT-4 voice transcription.",
@@ -145,7 +193,14 @@ export async function POST(request: Request) {
 
   let remainingCreditsAfterDebit: number | null = accessDecision.creditsRemaining;
   try {
-    remainingCreditsAfterDebit = await consumeSubscriptionCredit(user.id, 1);
+    remainingCreditsAfterDebit = await consumeSubscriptionCredit(user.id, 1, {
+      operation: "credit_debit",
+      reason: "voice_transcription_subscription",
+      source: "api.transcribe.post",
+      metadata: {
+        transcription_model: TRANSCRIPTION_MODEL,
+      },
+    });
   } catch {
     return NextResponse.json(
       { error: "Failed to consume subscription credits." },
@@ -217,6 +272,15 @@ export async function POST(request: Request) {
           file: audio,
         });
 
+        void recordAiRequestMetric({
+          userId: user.id,
+          route: "api/transcribe",
+          model,
+          success: true,
+          inputChars: audio.size,
+          outputChars: typeof result.text === "string" ? result.text.length : 0,
+        });
+
         return NextResponse.json({
           text: result.text?.trim() ?? "",
           credits_remaining: remainingCreditsAfterDebit,
@@ -229,6 +293,26 @@ export async function POST(request: Request) {
     throw lastError;
   } catch (error) {
     console.error("OpenAI transcription error:", error);
+    void recordAiRequestMetric({
+      userId: user.id,
+      route: "api/transcribe",
+      model: TRANSCRIPTION_MODEL,
+      success: false,
+      inputChars: audio.size,
+      outputChars: 0,
+      errorType: "openai_transcription_error",
+      errorMessage: getReadableTranscriptionError(error),
+    });
+    void safeLogSystemEvent({
+      eventType: "openai_api_error",
+      severity: "error",
+      userId: user.id,
+      route: "api/transcribe",
+      payload: {
+        model: TRANSCRIPTION_MODEL,
+        error: getReadableTranscriptionError(error),
+      },
+    });
     return NextResponse.json(
       { error: getReadableTranscriptionError(error) },
       { status: 500 }

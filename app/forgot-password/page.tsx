@@ -10,6 +10,25 @@ export default function ForgotPasswordPage() {
   const [successMessage, setSuccessMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
+  const logSecurityEvent = async (input: {
+    metadata?: Record<string, unknown>;
+  }) => {
+    try {
+      await fetch("/api/security/events", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          event_type: "password_reset",
+          metadata: input.metadata ?? {},
+        }),
+      });
+    } catch {
+      // no-op
+    }
+  };
+
   const resolveRedirectUrl = () => {
     if (typeof window !== "undefined") {
       return `${window.location.origin}/reset-password`;
@@ -33,10 +52,24 @@ export default function ForgotPasswordPage() {
     });
 
     if (error) {
+      void logSecurityEvent({
+        metadata: {
+          email,
+          outcome: "request_failed",
+          reason: error.message,
+        },
+      });
       setErrorMessage(error.message);
       setLoading(false);
       return;
     }
+
+    void logSecurityEvent({
+      metadata: {
+        email,
+        outcome: "request_sent",
+      },
+    });
 
     setSuccessMessage(
       "If an account exists for this email, a reset link has been sent. Check your inbox."

@@ -58,6 +58,10 @@ const serializeStripeState = (subscription: Stripe.Subscription) => {
     stripe_subscription_id: subscription.id,
     status: subscription.status,
     cancel_at_period_end: Boolean(subscription.cancel_at_period_end),
+    can_resume:
+      Boolean(subscription.cancel_at_period_end) &&
+      subscription.status !== "canceled" &&
+      subscription.status !== "incomplete_expired",
     current_period_start: period.currentPeriodStart,
     current_period_end: period.currentPeriodEnd,
   };
@@ -120,6 +124,7 @@ export async function POST(request: Request) {
       .from("user_subscriptions")
       .update({
         status: updated.status,
+        cancel_at_period_end: Boolean(updated.cancel_at_period_end),
         current_period_start: period.currentPeriodStart,
         current_period_end: period.currentPeriodEnd,
       })
@@ -136,6 +141,69 @@ export async function POST(request: Request) {
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Failed to cancel subscription.";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const { user } = await getAuthenticatedUserFromRequest(request);
+
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+    }
+
+    const row = await getLatestActiveSubscriptionRow(user.id);
+    if (!row?.stripe_subscription_id) {
+      return NextResponse.json(
+        { error: "No active subscription to resume." },
+        { status: 404 }
+      );
+    }
+
+    const stripe = getStripeClient();
+    const existing = await stripe.subscriptions.retrieve(row.stripe_subscription_id);
+
+    if (!existing.cancel_at_period_end) {
+      return NextResponse.json({
+        subscription: serializeStripeState(existing),
+      });
+    }
+
+    if (existing.status === "canceled" || existing.status === "incomplete_expired") {
+      return NextResponse.json(
+        { error: "This subscription can no longer be resumed." },
+        { status: 409 }
+      );
+    }
+
+    const updated = await stripe.subscriptions.update(row.stripe_subscription_id, {
+      cancel_at_period_end: false,
+    });
+    const period = getSubscriptionPeriod(updated);
+    const adminClient = getSupabaseAdminClient();
+
+    const { error: updateError } = await adminClient
+      .from("user_subscriptions")
+      .update({
+        status: updated.status,
+        cancel_at_period_end: Boolean(updated.cancel_at_period_end),
+        current_period_start: period.currentPeriodStart,
+        current_period_end: period.currentPeriodEnd,
+      })
+      .eq("id", row.id)
+      .eq("user_id", user.id);
+
+    if (updateError) {
+      throw updateError;
+    }
+
+    return NextResponse.json({
+      subscription: serializeStripeState(updated),
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to resume subscription.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

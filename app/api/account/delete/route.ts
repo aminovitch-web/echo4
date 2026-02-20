@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
 import { getStripeClient } from "@/lib/server/stripe";
+import { safeLogSystemEvent } from "@/lib/server/admin-observability";
 
 export const runtime = "nodejs";
 
@@ -122,11 +123,30 @@ export async function POST(request: Request) {
       throw new Error(deleteUserError.message);
     }
 
+    void safeLogSystemEvent({
+      eventType: "account_deleted",
+      severity: "warning",
+      userId: user.id,
+      actorUserId: user.id,
+      route: "api/account/delete",
+      payload: {
+        archive_id: typeof archiveId === "string" ? archiveId : null,
+      },
+    });
+
     return NextResponse.json({
       deleted: true,
       archive_id: typeof archiveId === "string" ? archiveId : null,
     });
   } catch (error) {
+    void safeLogSystemEvent({
+      eventType: "account_delete_error",
+      severity: "error",
+      route: "api/account/delete",
+      payload: {
+        error: error instanceof Error ? error.message : String(error),
+      },
+    });
     const message =
       error instanceof Error ? error.message : "Failed to delete account.";
     return NextResponse.json({ error: message }, { status: 500 });

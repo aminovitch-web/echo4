@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Confirm your signup</title>
+  </head>
+  <body style="margin:0;padding:0;background:#d8e4ee;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;background:#d8e4ee;padding:28px 0;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="640" cellpadding="0" cellspacing="0" style="border-collapse:separate;border-spacing:0;width:640px;max-width:640px;border-radius:22px;overflow:hidden;border:1px solid rgba(142,173,192,0.35);box-shadow:0 18px 40px rgba(22,37,50,0.18);">
+            <tr>
+              <td style="padding:34px 28px 24px;background:radial-gradient(circle at 15% 8%, rgba(138,255,191,0.16) 0%, rgba(138,255,191,0) 46%), radial-gradient(circle at 86% 8%, rgba(199,170,131,0.22) 0%, rgba(199,170,131,0) 42%), #d7e4ee;text-align:center;">
+                <div style="display:inline-block;width:64px;height:64px;border-radius:16px;border:1px solid rgba(138,255,191,0.4);background:linear-gradient(135deg, rgba(138,255,191,0.35) 0%, rgba(119,86,59,0.3) 100%);color:#133022;font-size:34px;font-weight:800;line-height:64px;text-align:center;">
+                  E4
+                </div>
+                <div style="padding-top:10px;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:11px;letter-spacing:0.14em;font-weight:700;color:#244336;text-transform:uppercase;">
+                  Echo 4
+                </div>
+                <p style="margin:16px 0 0 0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:21px;line-height:1.45;color:#1d2c23;font-weight:500;">
+                  Ask Anything. Build Fast. Stay in Flow.
+                </p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:28px;background:#fffdf7;font-family:'Segoe UI',Arial,Helvetica,sans-serif;color:#1d2c23;">
+                <div style="font-size:12px;font-weight:700;letter-spacing:0.16em;color:#77563b;text-transform:uppercase;">
+                  Welcome
+                </div>
+                <h2 style="margin:10px 0 6px 0;font-size:30px;line-height:1.2;color:#1f382b;">
+                  Confirm your email
+                </h2>
+                <p style="margin:0 0 18px 0;font-size:15px;line-height:1.6;color:#5f6b62;">
+                  You're almost done. Confirm your email to activate your Echo4 account.
+                </p>
+
+                <div style="padding-top:6px;">
+                  <a href="{{ .ConfirmationURL }}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#1f382b;border:1px solid #162a20;color:#f9f4e6;font-size:14px;font-weight:700;text-decoration:none;">
+                    Confirm account
+                  </a>
+                </div>
+
+                <p style="margin:14px 0 0 0;font-size:13px;line-height:1.7;color:#6a7770;">
+                  If the button does not work, copy and paste this link into your browser:
+                </p>
+                <p style="margin:6px 0 0 0;word-break:break-all;font-size:12px;line-height:1.7;color:#5f6b62;">
+                  {{ .ConfirmationURL }}
+                </p>
+
+                <p style="margin:20px 0 0 0;font-size:12px;line-height:1.6;color:#6a7770;">
+                  If you did not create an account, you can safely ignore this email.
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>
+

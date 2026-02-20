@@ -77,7 +77,7 @@ export default function AuthNav() {
         Chat
       </Link>
       <Link
-        href="/settings"
+        href="/chat"
         className="btn-secondary rounded-lg px-3 py-1.5 text-xs font-medium transition"
       >
         Settings

@@ -5,8 +5,10 @@ import {
   sendCreditPackReceiptEmail,
   sendSubscriptionReceiptEmail,
 } from "@/lib/server/billing-email";
+import { safeLogSystemEvent } from "@/lib/server/admin-observability";
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
 import { getStripeClient, getStripeWebhookSecret } from "@/lib/server/stripe";
+import { createStripeDisabledResponse, getSystemSettings } from "@/lib/server/system-settings";
 
 export const runtime = "nodejs";
 
@@ -149,6 +151,28 @@ const getInvoiceSubscriptionId = (invoice: Stripe.Invoice) => {
   return getStripeObjectId((invoice as { subscription?: unknown }).subscription);
 };
 
+const getInvoicePeriod = (invoice: Stripe.Invoice) => {
+  const fromTopLevelStart = toIsoFromUnix(
+    (invoice as { period_start?: number | null }).period_start ?? null
+  );
+  const fromTopLevelEnd = toIsoFromUnix(
+    (invoice as { period_end?: number | null }).period_end ?? null
+  );
+
+  if (fromTopLevelStart || fromTopLevelEnd) {
+    return {
+      periodStart: fromTopLevelStart,
+      periodEnd: fromTopLevelEnd,
+    };
+  }
+
+  const firstLine = invoice.lines.data[0];
+  return {
+    periodStart: toIsoFromUnix(firstLine?.period?.start),
+    periodEnd: toIsoFromUnix(firstLine?.period?.end),
+  };
+};
+
 const getPlanIdByStripePriceId = async (stripePriceId: string) => {
   const adminClient = getSupabaseAdminClient();
 
@@ -228,12 +252,63 @@ const getUserEmailById = async (userId: string) => {
   return typeof data.user?.email === "string" ? data.user.email : null;
 };
 
+const upsertBillingInvoiceFromStripe = async (
+  invoice: Stripe.Invoice,
+  userId: string
+) => {
+  const adminClient = getSupabaseAdminClient();
+  const period = getInvoicePeriod(invoice);
+  const subscriptionId = getInvoiceSubscriptionId(invoice);
+
+  const amountDueCents =
+    typeof invoice.amount_due === "number" && Number.isFinite(invoice.amount_due)
+      ? Math.max(0, Math.floor(invoice.amount_due))
+      : 0;
+  const amountPaidCents =
+    typeof invoice.amount_paid === "number" && Number.isFinite(invoice.amount_paid)
+      ? Math.max(0, Math.floor(invoice.amount_paid))
+      : 0;
+  const currency =
+    typeof invoice.currency === "string" && invoice.currency.trim().length > 0
+      ? invoice.currency.trim().toLowerCase()
+      : "eur";
+  const status =
+    typeof invoice.status === "string" && invoice.status.trim().length > 0
+      ? invoice.status.trim()
+      : "open";
+  const createdAt = toIsoFromUnix(invoice.created);
+  const hostedInvoiceUrl = getStringValue(invoice.hosted_invoice_url);
+  const invoicePdfUrl = getStringValue(invoice.invoice_pdf);
+
+  const { error } = await adminClient.from("billing_invoices").upsert(
+    {
+      user_id: userId,
+      provider_invoice_id: invoice.id,
+      provider_subscription_id: subscriptionId,
+      amount_due_cents: amountDueCents,
+      amount_paid_cents: amountPaidCents,
+      currency,
+      status,
+      period_start: period.periodStart,
+      period_end: period.periodEnd,
+      hosted_invoice_url: hostedInvoiceUrl,
+      invoice_pdf_url: invoicePdfUrl,
+      ...(createdAt ? { created_at: createdAt } : {}),
+    },
+    { onConflict: "provider_invoice_id" }
+  );
+
+  if (error) {
+    throw error;
+  }
+};
+
 const getManageSubscriptionUrl = () => {
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000").replace(
     /\/$/,
     ""
   );
-  return `${appUrl}/settings`;
+  return `${appUrl}/chat`;
 };
 
 const getUserAndPlanByStripeSubscriptionId = async (stripeSubscriptionId: string) => {
@@ -443,7 +518,10 @@ const updateSubscriptionToCanceled = async (
   }
 };
 
-const handleCheckoutCompleted = async (session: Stripe.Checkout.Session) => {
+const handleCheckoutCompleted = async (
+  session: Stripe.Checkout.Session,
+  stripeEventId: string
+) => {
   const stripe = getStripeClient();
 
   if (session.mode === "payment") {
@@ -470,7 +548,19 @@ const handleCheckoutCompleted = async (session: Stripe.Checkout.Session) => {
       throw new Error("Missing user_id or pack_id in credit pack checkout session.");
     }
 
-    const grantResult = await grantCreditPackPurchase(userId, packId);
+    const grantResult = await grantCreditPackPurchase(userId, packId, {
+      operation: "credit_grant",
+      reason: "credit_pack_purchase",
+      source: "stripe.webhook.checkout.session.completed",
+      stripeEventId,
+      stripeReference: session.id,
+      metadata: {
+        checkout_type: "credit_pack",
+        session_id: session.id,
+        pack_id: packId,
+      },
+      strict: true,
+    });
     console.info("Credit pack granted from webhook", {
       eventId: session.id,
       userId,
@@ -556,7 +646,36 @@ const handleCheckoutCompleted = async (session: Stripe.Checkout.Session) => {
     currentPeriodEnd: period.currentPeriodEnd,
   });
 
-  await applyPlanMonthlyCredits(userId, planId);
+  await applyPlanMonthlyCredits(userId, planId, {
+    operation: "credit_grant",
+    reason: "subscription_monthly_allocation",
+    source: "stripe.webhook.checkout.session.completed",
+    stripeEventId,
+    stripeReference: stripeSubscriptionId,
+    metadata: {
+      subscription_id: stripeSubscriptionId,
+      session_id: session.id,
+      plan_id: planId,
+    },
+    strict: true,
+  });
+
+  const checkoutSessionInvoiceId = getStripeObjectId(
+    (session as { invoice?: unknown }).invoice
+  );
+  if (checkoutSessionInvoiceId) {
+    try {
+      const checkoutInvoice = await stripe.invoices.retrieve(checkoutSessionInvoiceId);
+      await upsertBillingInvoiceFromStripe(checkoutInvoice, userId);
+    } catch (invoiceSyncError) {
+      console.error("Failed to sync checkout invoice", {
+        sessionId: session.id,
+        invoiceId: checkoutSessionInvoiceId,
+        userId,
+        error: getWebhookErrorMessage(invoiceSyncError),
+      });
+    }
+  }
 
   const planDetails = await getPlanDetailsById(planId);
   const recipientEmail =
@@ -591,7 +710,7 @@ const handleCheckoutCompleted = async (session: Stripe.Checkout.Session) => {
   }
 };
 
-const handleInvoicePaid = async (invoice: Stripe.Invoice) => {
+const handleInvoicePaid = async (invoice: Stripe.Invoice, stripeEventId: string) => {
   const stripeSubscriptionId = getInvoiceSubscriptionId(invoice);
   if (!stripeSubscriptionId) {
     return;
@@ -621,6 +740,8 @@ const handleInvoicePaid = async (invoice: Stripe.Invoice) => {
     throw new Error("Missing user_id or plan_id in invoice.paid.");
   }
 
+  await upsertBillingInvoiceFromStripe(invoice, userId);
+
   await upsertUserSubscription({
     userId,
     planId,
@@ -631,7 +752,19 @@ const handleInvoicePaid = async (invoice: Stripe.Invoice) => {
     currentPeriodEnd: period.currentPeriodEnd,
   });
 
-  await applyPlanMonthlyCredits(userId, planId);
+  await applyPlanMonthlyCredits(userId, planId, {
+    operation: "credit_grant",
+    reason: "subscription_monthly_allocation",
+    source: "stripe.webhook.invoice.paid",
+    stripeEventId,
+    stripeReference: invoice.id,
+    metadata: {
+      invoice_id: invoice.id,
+      subscription_id: stripeSubscriptionId,
+      plan_id: planId,
+    },
+    strict: true,
+  });
 };
 
 const handleSubscriptionUpdated = async (subscription: Stripe.Subscription) => {
@@ -699,6 +832,31 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: message }, { status: 400 });
     }
 
+    const systemSettings = await getSystemSettings();
+    if (!systemSettings.stripeEnabled) {
+      void safeLogSystemEvent({
+        eventType: "stripe_webhook_skipped_disabled",
+        severity: "warning",
+        route: "api/stripe/webhook",
+        payload: {
+          event_id: event.id,
+          event_type: event.type,
+        },
+      });
+      return createStripeDisabledResponse(systemSettings);
+    }
+
+    void safeLogSystemEvent({
+      eventType: "stripe_webhook_received",
+      severity: "info",
+      route: "api/stripe/webhook",
+      payload: {
+        event_id: event.id,
+        event_type: event.type,
+        livemode: Boolean(event.livemode),
+      },
+    });
+
     const claimResult = await claimStripeWebhookEvent(event);
     if (claimResult === "already_processed") {
       return NextResponse.json({ received: true, duplicate: true });
@@ -714,11 +872,14 @@ export async function POST(request: Request) {
     try {
       switch (event.type) {
         case "checkout.session.completed": {
-          await handleCheckoutCompleted(event.data.object as Stripe.Checkout.Session);
+          await handleCheckoutCompleted(
+            event.data.object as Stripe.Checkout.Session,
+            event.id
+          );
           break;
         }
         case "invoice.paid": {
-          await handleInvoicePaid(event.data.object as Stripe.Invoice);
+          await handleInvoicePaid(event.data.object as Stripe.Invoice, event.id);
           break;
         }
         case "customer.subscription.updated": {
@@ -741,6 +902,19 @@ export async function POST(request: Request) {
         error:
           processingError instanceof Error ? processingError.message : processingError,
       });
+      void safeLogSystemEvent({
+        eventType: "stripe_webhook_processing_error",
+        severity: "error",
+        route: "api/stripe/webhook",
+        payload: {
+          event_id: event.id,
+          event_type: event.type,
+          error:
+            processingError instanceof Error
+              ? processingError.message
+              : String(processingError),
+        },
+      });
       try {
         await markStripeWebhookEventFailed(event, processingError);
       } catch (markFailedError) {
@@ -752,6 +926,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ received: true });
   } catch (error) {
     console.error("Stripe webhook fatal error", error);
+    void safeLogSystemEvent({
+      eventType: "stripe_webhook_fatal_error",
+      severity: "error",
+      route: "api/stripe/webhook",
+      payload: {
+        error: error instanceof Error ? error.message : String(error),
+      },
+    });
     const message = error instanceof Error ? error.message : "Webhook handling failed.";
     return NextResponse.json({ error: message }, { status: 500 });
   }

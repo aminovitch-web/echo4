@@ -10,7 +10,7 @@ type AppChromeProps = {
 
 export default function AppChrome({ children }: AppChromeProps) {
   const pathname = usePathname();
-  const isImmersiveRoute = pathname.startsWith("/chat");
+  const isImmersiveRoute = pathname.startsWith("/chat") || pathname.startsWith("/admin");
 
   return (
     <div className="min-h-screen text-[var(--foreground)]">

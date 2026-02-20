@@ -15,12 +15,20 @@ import {
   rebuildGlobalMemoryProfile,
 } from "@/lib/server/chat-memory";
 import {
-  buildChatSystemPrompts,
-  CHAT_GENERATION_TEMPERATURE,
-  CHAT_GENERATION_TOP_P,
   parseSelectedModel,
 } from "@/lib/server/chat-prompt";
+import {
+  getAiRuntimeSettings,
+  intersectEnabledModels,
+} from "@/lib/server/ai-runtime-settings";
 import { consumeSharedRateLimit } from "@/lib/server/rate-limit";
+import {
+  recordAiRequestMetric,
+  safeLogSystemEvent,
+  touchUserLastActivity,
+} from "@/lib/server/admin-observability";
+import { logSecurityEvent } from "@/lib/server/admin";
+import { createAiDisabledResponse, getSystemSettings } from "@/lib/server/system-settings";
 
 export const runtime = "nodejs";
 
@@ -71,6 +79,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Server configuration error." }, { status: 500 });
   }
 
+  const systemSettings = await getSystemSettings();
+  if (!systemSettings.aiRequestsEnabled) {
+    return createAiDisabledResponse(systemSettings);
+  }
+
   let body: EditAndRegenerateBody;
 
   try {
@@ -84,6 +97,7 @@ export async function POST(request: Request) {
   const messageId = typeof body.message_id === "string" ? body.message_id.trim() : "";
   const editedContent = typeof body.content === "string" ? body.content.trim() : "";
   let selectedModel = parseSelectedModel(body.selected_model);
+  const aiRuntimeSettings = await getAiRuntimeSettings();
 
   if (!conversationId) {
     return NextResponse.json({ error: "Field `conversation_id` is required." }, { status: 400 });
@@ -152,6 +166,17 @@ export async function POST(request: Request) {
       return Math.max(1, Math.ceil((resetAtMs - Date.now()) / 1000));
     })();
 
+    void logSecurityEvent({
+      eventType: "suspicious_activity",
+      userId: user.id,
+      request,
+      metadata: {
+        route: "api/chat/edit",
+        reason: "rate_limit_exceeded",
+        retry_after_seconds: retryAfterSeconds,
+      },
+    });
+
     const response = NextResponse.json(
       {
         error: "Rate limit exceeded. Try again in a minute.",
@@ -172,6 +197,8 @@ export async function POST(request: Request) {
     );
   }
 
+  void touchUserLastActivity(user.id);
+
   let accessDecision: Awaited<ReturnType<typeof canUserSendMessage>>;
 
   try {
@@ -184,6 +211,29 @@ export async function POST(request: Request) {
   }
 
   if (!accessDecision.allowed) {
+    if (accessDecision.reason === "credits_locked") {
+      return NextResponse.json(
+        {
+          error: "Your credits are currently locked. Contact support.",
+          code: "CREDITS_LOCKED",
+          credits_locked: true,
+        },
+        { status: 403 }
+      );
+    }
+
+    if (accessDecision.reason === "daily_credit_cap_exceeded") {
+      return NextResponse.json(
+        {
+          error: "Daily credit cap reached for this account.",
+          code: "DAILY_CREDIT_CAP_EXCEEDED",
+          daily_credit_cap: accessDecision.dailyCreditCap,
+          daily_credits_used: accessDecision.dailyCreditsUsed,
+        },
+        { status: 429 }
+      );
+    }
+
     return NextResponse.json(
       {
         error: "Upgrade to continue using GPT-4.",
@@ -196,10 +246,27 @@ export async function POST(request: Request) {
     );
   }
 
-  if (accessDecision.enforcedModel) {
+  const runtimeAllowedModels = intersectEnabledModels(
+    accessDecision.allowedModels,
+    aiRuntimeSettings.enabledModels
+  );
+
+  if (runtimeAllowedModels.length === 0) {
+    return NextResponse.json(
+      { error: "No AI model is currently enabled for this account profile." },
+      { status: 503 }
+    );
+  }
+
+  if (
+    accessDecision.enforcedModel &&
+    runtimeAllowedModels.includes(accessDecision.enforcedModel)
+  ) {
     selectedModel = accessDecision.enforcedModel;
-  } else if (!isModelAllowedForAccess(selectedModel, accessDecision)) {
-    selectedModel = accessDecision.allowedModels[0] ?? selectedModel;
+  } else if (!isModelAllowedForAccess(selectedModel, { allowedModels: runtimeAllowedModels })) {
+    selectedModel = runtimeAllowedModels.includes(aiRuntimeSettings.defaultModel)
+      ? aiRuntimeSettings.defaultModel
+      : runtimeAllowedModels[0];
   }
 
   let remainingCreditsAfterDebit = accessDecision.creditsRemaining ?? null;
@@ -210,7 +277,21 @@ export async function POST(request: Request) {
     accessDecision.reason === "credit_pack"
   ) {
     try {
-      remainingCreditsAfterDebit = await consumeSubscriptionCredit(user.id, 1);
+      remainingCreditsAfterDebit = await consumeSubscriptionCredit(user.id, 1, {
+        operation: "credit_debit",
+        reason:
+          accessDecision.reason === "trial"
+            ? "edit_regenerate_trial"
+            : accessDecision.reason === "credit_pack"
+              ? "edit_regenerate_credit_pack"
+              : "edit_regenerate_subscription",
+        source: "api.chat.edit.post",
+        metadata: {
+          conversation_id: conversationId,
+          message_id: messageId,
+          selected_model: selectedModel,
+        },
+      });
     } catch {
       return NextResponse.json(
         { error: "Failed to consume subscription credits." },
@@ -404,7 +485,10 @@ export async function POST(request: Request) {
   const selectedMessagesAsc = selectedMessagesDesc.reverse();
 
   const openAiInput: OpenAiInputMessage[] = [
-    ...buildChatSystemPrompts().map((content) => ({
+    ...[aiRuntimeSettings.systemPromptEngine, aiRuntimeSettings.systemPromptCopilot]
+      .map((prompt) => prompt.trim())
+      .filter((prompt) => prompt.length > 0)
+      .map((content) => ({
       role: "system" as const,
       content,
     })),
@@ -434,6 +518,10 @@ export async function POST(request: Request) {
       : []),
     ...selectedMessagesAsc,
   ];
+  const estimatedInputChars = openAiInput.reduce(
+    (sum, inputMessage) => sum + inputMessage.content.length,
+    0
+  );
 
   const openai = new OpenAI({
     apiKey: openaiApiKey,
@@ -525,16 +613,24 @@ export async function POST(request: Request) {
               model: selectedModel,
             });
 
-            const responseStream = await openai.responses.create(
-              {
-                model: selectedModel,
-                input: openAiInput,
-                temperature: CHAT_GENERATION_TEMPERATURE,
-                top_p: CHAT_GENERATION_TOP_P,
-                stream: true,
-              },
+            const responseCreatePayload = {
+              model: selectedModel,
+              input: openAiInput,
+              temperature: aiRuntimeSettings.temperature,
+              top_p: aiRuntimeSettings.topP,
+              max_output_tokens: aiRuntimeSettings.maxOutputTokens,
+              frequency_penalty: aiRuntimeSettings.frequencyPenalty,
+              presence_penalty: aiRuntimeSettings.presencePenalty,
+              stream: true,
+            } as Record<string, unknown>;
+
+            const responseStream = (await openai.responses.create(
+              responseCreatePayload as never,
               { signal: request.signal }
-            );
+            )) as unknown as AsyncIterable<{
+              type: string;
+              delta?: string;
+            }>;
 
             let streamedReply = "";
 
@@ -649,9 +745,38 @@ export async function POST(request: Request) {
                   : undefined,
               model: selectedModel,
             });
+            void recordAiRequestMetric({
+              userId: user.id,
+              route: "api/chat/edit",
+              model: selectedModel,
+              success: true,
+              inputChars: estimatedInputChars,
+              outputChars: assistantReply.length,
+            });
             closeStream();
           } catch (error) {
             console.error("Edit/regenerate stream error:", error);
+            void recordAiRequestMetric({
+              userId: user.id,
+              route: "api/chat/edit",
+              model: selectedModel,
+              success: false,
+              inputChars: estimatedInputChars,
+              outputChars: 0,
+              errorType: "openai_api_error",
+              errorMessage:
+                error instanceof Error ? error.message : "Failed to generate assistant response.",
+            });
+            void safeLogSystemEvent({
+              eventType: "openai_api_error",
+              severity: "error",
+              userId: user.id,
+              route: "api/chat/edit",
+              payload: {
+                model: selectedModel,
+                error: error instanceof Error ? error.message : String(error),
+              },
+            });
             await markAssistantError();
             pushEvent({ type: "error", error: "Failed to generate assistant response." });
             pushEvent({ type: "done" });

@@ -86,6 +86,12 @@ type ChatModelOption = {
 };
 
 type ChatTheme = "dark" | "light";
+type SettingsTabId = "general" | "ai_behavior" | "memory" | "conversations" | "account";
+
+type SettingsTabOption = {
+  id: SettingsTabId;
+  label: string;
+};
 
 type VoiceInputState = "idle" | "recording" | "processing";
 
@@ -144,9 +150,55 @@ type StripeSubscriptionStateResponse = {
     stripe_subscription_id?: string | null;
     status?: string | null;
     cancel_at_period_end?: boolean;
+    can_resume?: boolean;
     current_period_start?: string | null;
     current_period_end?: string | null;
   } | null;
+  error?: string;
+};
+
+type BillingInvoice = {
+  id: string;
+  provider_invoice_id: string | null;
+  amount_due_cents: number | null;
+  amount_paid_cents: number | null;
+  currency: string | null;
+  status: string | null;
+  period_start: string | null;
+  period_end: string | null;
+  hosted_invoice_url: string | null;
+  invoice_pdf_url: string | null;
+  created_at: string | null;
+};
+
+type BillingInvoicesResponse = {
+  invoices?: BillingInvoice[];
+  error?: string;
+};
+
+type CreditLedgerEntry = {
+  id: number | null;
+  operation: string | null;
+  reason: string | null;
+  source: string | null;
+  credits_delta: number | null;
+  balance_before: number | null;
+  balance_after: number | null;
+  stripe_event_id: string | null;
+  stripe_reference: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string | null;
+};
+
+type CreditLedgerResponse = {
+  entries?: CreditLedgerEntry[];
+  error?: string;
+};
+
+type AdminRoleResponse = {
+  role?: string | null;
+  is_admin?: boolean;
+  is_super_admin?: boolean;
   error?: string;
 };
 
@@ -154,6 +206,7 @@ type PendingQueryAction = {
   checkoutSuccess: boolean;
   creditsSuccess: boolean;
   openSubscriptions: boolean;
+  openSettingsAccount: boolean;
 };
 
 type MemoryProfileResponse = {
@@ -884,6 +937,13 @@ const LANGUAGE_OPTIONS = ["English", "French", "Spanish", "German", "Arabic"];
 const ACTIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "past_due"]);
 const CUSTOM_INSTRUCTIONS_MAX_CHARS = 4_000;
 const MEMORY_PROFILE_TEXT_MAX_CHARS = 1_800;
+const SETTINGS_TAB_OPTIONS: SettingsTabOption[] = [
+  { id: "general", label: "General" },
+  { id: "ai_behavior", label: "AI Behavior" },
+  { id: "memory", label: "Memory" },
+  { id: "conversations", label: "Conversations" },
+  { id: "account", label: "Account" },
+];
 
 const parseTimestamp = (value: string | null | undefined) => {
   if (!value) {
@@ -1167,6 +1227,7 @@ export default function ChatPage() {
   const [accountDropdownAnchorRect, setAccountDropdownAnchorRect] =
     useState<DOMRect | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [activeSettingsTab, setActiveSettingsTab] = useState<SettingsTabId>("general");
   const [isManageAccountModalOpen, setIsManageAccountModalOpen] = useState(false);
   const [isSubscriptionPlansModalOpen, setIsSubscriptionPlansModalOpen] = useState(false);
   const [isBuyCreditsModalOpen, setIsBuyCreditsModalOpen] = useState(false);
@@ -1174,6 +1235,12 @@ export default function ChatPage() {
   const [subscriptionName, setSubscriptionName] = useState<string | null>(null);
   const [subscriptionStatus, setSubscriptionStatus] = useState<string | null>(null);
   const [cancelAtPeriodEnd, setCancelAtPeriodEnd] = useState(false);
+  const [resumingSubscription, setResumingSubscription] = useState(false);
+  const [openingBillingPortal, setOpeningBillingPortal] = useState(false);
+  const [billingInvoices, setBillingInvoices] = useState<BillingInvoice[]>([]);
+  const [loadingBillingInvoices, setLoadingBillingInvoices] = useState(false);
+  const [creditLedgerEntries, setCreditLedgerEntries] = useState<CreditLedgerEntry[]>([]);
+  const [loadingCreditLedger, setLoadingCreditLedger] = useState(false);
   const [subscriptionPriceCents, setSubscriptionPriceCents] = useState<number | null>(null);
   const [subscriptionCurrency, setSubscriptionCurrency] = useState<string | null>(null);
   const [subscriptionPeriodStart, setSubscriptionPeriodStart] = useState<string | null>(null);
@@ -1189,16 +1256,25 @@ export default function ChatPage() {
   );
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [userDisplayName, setUserDisplayName] = useState<string | null>(null);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [defaultLanguage, setDefaultLanguage] = useState("English");
   const [globalMemoryEnabled, setGlobalMemoryEnabled] = useState(false);
   const [customInstructionsEnabled, setCustomInstructionsEnabled] = useState(false);
   const [customInstructions, setCustomInstructions] = useState("");
+  const [savedCustomInstructions, setSavedCustomInstructions] = useState("");
+  const [savedCustomInstructionsEnabled, setSavedCustomInstructionsEnabled] =
+    useState(false);
+  const [isCustomInstructionsEditing, setIsCustomInstructionsEditing] = useState(false);
   const [memoryProfileText, setMemoryProfileText] = useState("");
   const [memoryProfileUpdatedAt, setMemoryProfileUpdatedAt] = useState<string | null>(null);
   const [loadingMemoryItems, setLoadingMemoryItems] = useState(false);
   const [manageName, setManageName] = useState("");
   const [manageEmail, setManageEmail] = useState("");
-  const [managePassword, setManagePassword] = useState("");
+  const [isManageProfileEditing, setIsManageProfileEditing] = useState(false);
+  const [isManagePasswordModalOpen, setIsManagePasswordModalOpen] = useState(false);
+  const [manageCurrentPassword, setManageCurrentPassword] = useState("");
+  const [manageNewPassword, setManageNewPassword] = useState("");
+  const [manageConfirmPassword, setManageConfirmPassword] = useState("");
   const [updatingLanguage, setUpdatingLanguage] = useState(false);
   const [savingMemoryPreferences, setSavingMemoryPreferences] = useState(false);
   const [clearingGlobalMemory, setClearingGlobalMemory] = useState(false);
@@ -1362,6 +1438,18 @@ export default function ChatPage() {
 
     return ACTIVE_SUBSCRIPTION_STATUSES.has(subscriptionStatus.toLowerCase());
   }, [subscriptionStatus]);
+  const customInstructionsSummary = useMemo(() => {
+    const normalized = customInstructions.trim();
+    if (!normalized) {
+      return "No custom instructions configured yet.";
+    }
+
+    if (normalized.length <= 280) {
+      return normalized;
+    }
+
+    return `${normalized.slice(0, 280)}...`;
+  }, [customInstructions]);
   const modelSelectorMenuPosition = useMemo(() => {
     if (!isModelSelectorOpen || !modelSelectorAnchorRect || typeof window === "undefined") {
       return null;
@@ -1533,8 +1621,13 @@ export default function ChatPage() {
       setGlobalMemoryEnabled(false);
       setCustomInstructionsEnabled(false);
       setCustomInstructions("");
+      setSavedCustomInstructions("");
+      setSavedCustomInstructionsEnabled(false);
+      setIsCustomInstructionsEditing(false);
       setMemoryProfileText("");
       setMemoryProfileUpdatedAt(null);
+      setBillingInvoices([]);
+      setCreditLedgerEntries([]);
       setArchivedConversations([]);
       setOpenArchivedConversationId(null);
       setArchivedConversationMessagesById({});
@@ -1605,16 +1698,18 @@ export default function ChatPage() {
       setGlobalMemoryEnabled(
         typeof profile?.context_memory === "boolean" ? profile.context_memory : false
       );
-      setCustomInstructionsEnabled(
+      const nextCustomInstructionsEnabled =
         typeof profile?.custom_instructions_enabled === "boolean"
           ? profile.custom_instructions_enabled
-          : false
-      );
-      setCustomInstructions(
+          : false;
+      const nextCustomInstructions =
         typeof profile?.custom_instructions === "string"
           ? profile.custom_instructions.slice(0, CUSTOM_INSTRUCTIONS_MAX_CHARS)
-          : ""
-      );
+          : "";
+      setCustomInstructionsEnabled(nextCustomInstructionsEnabled);
+      setCustomInstructions(nextCustomInstructions);
+      setSavedCustomInstructionsEnabled(nextCustomInstructionsEnabled);
+      setSavedCustomInstructions(nextCustomInstructions);
     }
 
     if (subscriptionResult.error) {
@@ -1690,6 +1785,124 @@ export default function ChatPage() {
       setError((current) => current || messageText);
     }
   }, [loadMemoryItems]);
+
+  const loadBillingInvoices = useCallback(async () => {
+    setLoadingBillingInvoices(true);
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.access_token) {
+        setBillingInvoices([]);
+        return;
+      }
+
+      const response = await fetch("/api/billing/invoices", {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as BillingInvoicesResponse;
+      if (!response.ok) {
+        throw new Error(payload.error || "Failed to load invoices.");
+      }
+
+      setBillingInvoices(Array.isArray(payload.invoices) ? payload.invoices : []);
+    } catch (loadInvoicesError) {
+      const messageText =
+        loadInvoicesError instanceof Error
+          ? loadInvoicesError.message
+          : "Failed to load invoices.";
+      setError(messageText);
+      setBillingInvoices([]);
+    } finally {
+      setLoadingBillingInvoices(false);
+    }
+  }, []);
+
+  const loadCreditLedger = useCallback(async () => {
+    setLoadingCreditLedger(true);
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.access_token) {
+        setCreditLedgerEntries([]);
+        return;
+      }
+
+      const response = await fetch("/api/billing/credit-ledger?limit=50", {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as CreditLedgerResponse;
+      if (!response.ok) {
+        throw new Error(payload.error || "Failed to load credit ledger.");
+      }
+
+      setCreditLedgerEntries(Array.isArray(payload.entries) ? payload.entries : []);
+    } catch (loadLedgerError) {
+      const messageText =
+        loadLedgerError instanceof Error
+          ? loadLedgerError.message
+          : "Failed to load credit ledger.";
+      setError(messageText);
+      setCreditLedgerEntries([]);
+    } finally {
+      setLoadingCreditLedger(false);
+    }
+  }, []);
+
+  const loadAdminRole = useCallback(async () => {
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError || !session?.access_token) {
+        setIsSuperAdmin(false);
+        return;
+      }
+
+      const response = await fetch("/api/admin/role", {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as AdminRoleResponse;
+
+      if (!response.ok) {
+        setIsSuperAdmin(false);
+        return;
+      }
+
+      setIsSuperAdmin(payload.is_super_admin === true || payload.role === "super_admin");
+    } catch {
+      setIsSuperAdmin(false);
+    }
+  }, []);
 
   const loadChatAccess = useCallback(async (): Promise<number | null> => {
     const {
@@ -2496,6 +2709,7 @@ export default function ChatPage() {
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!session) {
         setIsAuthenticated(false);
+        setIsSuperAdmin(false);
         setCheckingSession(false);
         router.replace("/login");
         return;
@@ -2519,12 +2733,13 @@ export default function ChatPage() {
     const queryParams = new URLSearchParams(window.location.search);
     const checkoutSuccess = queryParams.get("checkout") === "success";
     const openSubscriptions = queryParams.get("open_subscriptions") === "1";
+    const openSettingsAccount = queryParams.get("settings") === "account";
     const hasPendingCreditCheckout =
       window.sessionStorage.getItem("echo4_credit_checkout_pending") === "1";
     const creditsSuccess =
       queryParams.get("credits") === "success" && hasPendingCreditCheckout;
 
-    if (!checkoutSuccess && !creditsSuccess && !openSubscriptions) {
+    if (!checkoutSuccess && !creditsSuccess && !openSubscriptions && !openSettingsAccount) {
       return;
     }
 
@@ -2536,6 +2751,7 @@ export default function ChatPage() {
       checkoutSuccess,
       creditsSuccess,
       openSubscriptions,
+      openSettingsAccount,
     });
   }, []);
 
@@ -2851,11 +3067,23 @@ export default function ChatPage() {
       }
 
       if (isManageAccountModalOpen) {
+        if (isManagePasswordModalOpen) {
+          if (savingManagePassword) {
+            return;
+          }
+          setIsManagePasswordModalOpen(false);
+          setManageCurrentPassword("");
+          setManageNewPassword("");
+          setManageConfirmPassword("");
+          return;
+        }
         if (
           savingManageName ||
           savingManageEmail ||
           savingManagePassword ||
-          cancelingSubscription
+          cancelingSubscription ||
+          resumingSubscription ||
+          openingBillingPortal
         ) {
           return;
         }
@@ -2906,10 +3134,14 @@ export default function ChatPage() {
           savingMemoryPreferences ||
           clearingGlobalMemory ||
           clearingConversationMemory ||
+          loadingBillingInvoices ||
+          loadingCreditLedger ||
           deletingAllConversations ||
           restoringArchivedConversationId !== null ||
           deletingArchivedConversationId !== null ||
-          deletingAccount
+          deletingAccount ||
+          openingBillingPortal ||
+          resumingSubscription
         ) {
           return;
         }
@@ -2926,6 +3158,8 @@ export default function ChatPage() {
     return () => window.removeEventListener("keydown", handleEscape);
   }, [
     cancelingSubscription,
+    resumingSubscription,
+    openingBillingPortal,
     isAccountDropdownOpen,
     isBuyCreditsModalOpen,
     isCreditsTopUpSuccessModalOpen,
@@ -2933,6 +3167,7 @@ export default function ChatPage() {
     isDeleteAccountModalOpen,
     isCheckoutSuccessModalOpen,
     isManageAccountModalOpen,
+    isManagePasswordModalOpen,
     isSubscriptionPlansModalOpen,
     isSettingsModalOpen,
     deletingAccount,
@@ -2942,6 +3177,8 @@ export default function ChatPage() {
     savingMemoryPreferences,
     clearingGlobalMemory,
     clearingConversationMemory,
+    loadingBillingInvoices,
+    loadingCreditLedger,
     deletingAllConversations,
     restoringArchivedConversationId,
     deletingArchivedConversationId,
@@ -2955,12 +3192,18 @@ export default function ChatPage() {
 
     const loadInitialData = async () => {
       await Promise.all([loadConversations(), loadProjects()]);
-      await loadProfile();
-      await loadChatAccess();
+      await Promise.all([loadProfile(), loadChatAccess(), loadAdminRole()]);
     };
 
     void loadInitialData();
-  }, [isAuthenticated, loadChatAccess, loadConversations, loadProfile, loadProjects]);
+  }, [
+    isAuthenticated,
+    loadAdminRole,
+    loadChatAccess,
+    loadConversations,
+    loadProfile,
+    loadProjects,
+  ]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -2992,7 +3235,12 @@ export default function ChatPage() {
     }
 
     const applySearchParamAction = async () => {
-      const { checkoutSuccess, creditsSuccess, openSubscriptions } = pendingQueryAction;
+      const {
+        checkoutSuccess,
+        creditsSuccess,
+        openSubscriptions,
+        openSettingsAccount,
+      } = pendingQueryAction;
 
       setIsSettingsModalOpen(false);
       setIsManageAccountModalOpen(false);
@@ -3050,6 +3298,18 @@ export default function ChatPage() {
         setIsSubscriptionPlansModalOpen(true);
       }
 
+      if (openSettingsAccount) {
+        await Promise.all([
+          loadProfile(),
+          loadChatAccess(),
+          loadArchivedConversations(),
+          loadBillingInvoices(),
+          loadCreditLedger(),
+        ]);
+        setActiveSettingsTab("account");
+        setIsSettingsModalOpen(true);
+      }
+
       if (typeof window !== "undefined") {
         window.history.replaceState({}, "", "/chat");
       }
@@ -3060,6 +3320,9 @@ export default function ChatPage() {
   }, [
     isAuthenticated,
     loadChatAccess,
+    loadArchivedConversations,
+    loadBillingInvoices,
+    loadCreditLedger,
     loadProfile,
     pendingQueryAction,
   ]);
@@ -4736,15 +4999,25 @@ export default function ChatPage() {
   const openSettingsLightbox = () => {
     setSettingsStatusMessage("");
     setManageStatusMessage("");
-    setManagePassword("");
+    setActiveSettingsTab("general");
+    setIsCustomInstructionsEditing(false);
+    setIsManageProfileEditing(false);
+    setIsManagePasswordModalOpen(false);
+    setManageCurrentPassword("");
+    setManageNewPassword("");
+    setManageConfirmPassword("");
     setManageName(accountDisplayName);
     setManageEmail(userEmail ?? "");
     closeAccountDropdown();
     setIsSettingsModalOpen(true);
     void (async () => {
-      await loadProfile();
-      await loadArchivedConversations();
-      await loadChatAccess();
+      await Promise.all([
+        loadProfile(),
+        loadArchivedConversations(),
+        loadChatAccess(),
+        loadBillingInvoices(),
+        loadCreditLedger(),
+      ]);
     })();
   };
 
@@ -4755,6 +5028,10 @@ export default function ChatPage() {
       clearingGlobalMemory ||
       clearingConversationMemory ||
       loadingMemoryItems ||
+      loadingBillingInvoices ||
+      loadingCreditLedger ||
+      openingBillingPortal ||
+      resumingSubscription ||
       deletingAllConversations ||
       restoringArchivedConversationId !== null ||
       deletingArchivedConversationId !== null ||
@@ -4763,7 +5040,9 @@ export default function ChatPage() {
       return;
     }
     setIsSettingsModalOpen(false);
+    setIsCustomInstructionsEditing(false);
     setIsManageAccountModalOpen(false);
+    setIsManagePasswordModalOpen(false);
     setIsDeleteAllConversationsModalOpen(false);
     setIsDeleteAccountModalOpen(false);
     setDeleteAccountConfirmText("");
@@ -4771,7 +5050,11 @@ export default function ChatPage() {
 
   const openManageAccountLightbox = () => {
     setManageStatusMessage("");
-    setManagePassword("");
+    setIsManageProfileEditing(false);
+    setIsManagePasswordModalOpen(false);
+    setManageCurrentPassword("");
+    setManageNewPassword("");
+    setManageConfirmPassword("");
     setManageName(accountDisplayName);
     setManageEmail(userEmail ?? "");
     setDeleteAccountConfirmText("");
@@ -4785,8 +5068,11 @@ export default function ChatPage() {
       savingManageEmail ||
       savingManagePassword ||
       cancelingSubscription ||
+      resumingSubscription ||
+      openingBillingPortal ||
       deletingAccount ||
-      isDeleteAccountModalOpen
+      isDeleteAccountModalOpen ||
+      isManagePasswordModalOpen
     ) {
       return;
     }
@@ -4897,10 +5183,13 @@ export default function ChatPage() {
 
       setSettingsStatusMessage(
         globalMemoryEnabled
-          ? "Custom instructions and global memory settings saved."
-          : "Global memory disabled. Conversation-only mode is active."
+          ? "AI behavior and memory settings saved."
+          : "Settings saved. Global memory is disabled."
       );
       setCustomInstructions(normalizedCustomInstructions);
+      setSavedCustomInstructions(normalizedCustomInstructions);
+      setSavedCustomInstructionsEnabled(customInstructionsEnabled);
+      setIsCustomInstructionsEditing(false);
       await loadProfile();
     } catch (memorySettingsError) {
       const messageText =
@@ -4946,6 +5235,9 @@ export default function ChatPage() {
 
       setCustomInstructions("");
       setCustomInstructionsEnabled(false);
+      setSavedCustomInstructions("");
+      setSavedCustomInstructionsEnabled(false);
+      setIsCustomInstructionsEditing(false);
       setSettingsStatusMessage("Custom instructions cleared.");
       await loadProfile();
     } catch (clearInstructionsError) {
@@ -4957,6 +5249,16 @@ export default function ChatPage() {
     } finally {
       setSavingMemoryPreferences(false);
     }
+  };
+
+  const handleCancelCustomInstructionsEdit = () => {
+    if (savingMemoryPreferences || clearingGlobalMemory) {
+      return;
+    }
+
+    setCustomInstructions(savedCustomInstructions);
+    setCustomInstructionsEnabled(savedCustomInstructionsEnabled);
+    setIsCustomInstructionsEditing(false);
   };
 
   const handleClearGlobalMemory = async () => {
@@ -5057,75 +5359,141 @@ export default function ChatPage() {
     }
   };
 
-  const handleSaveDisplayName = async () => {
+  const handleStartProfileEdit = () => {
+    setManageStatusMessage("");
+    setManageName(accountDisplayName);
+    setManageEmail(userEmail ?? "");
+    setIsManageProfileEditing(true);
+  };
+
+  const handleCancelProfileEdit = () => {
+    if (savingManageName || savingManageEmail) {
+      return;
+    }
+    setManageName(accountDisplayName);
+    setManageEmail(userEmail ?? "");
+    setIsManageProfileEditing(false);
+  };
+
+  const handleSaveProfileInformation = async () => {
     const nextName = manageName.trim();
+    const nextEmail = manageEmail.trim();
+    const currentEmail = (userEmail ?? "").trim();
+    const normalizedCurrentEmail = currentEmail.toLowerCase();
+    const normalizedNextEmail = nextEmail.toLowerCase();
+
     if (!nextName) {
       setManageStatusMessage("Name is required.");
       return;
     }
 
-    setSavingManageName(true);
-    setManageStatusMessage("");
-    setError("");
-
-    try {
-      const { error: updateError } = await supabase.auth.updateUser({
-        data: { full_name: nextName },
-      });
-
-      if (updateError) {
-        throw new Error(updateError.message);
-      }
-
-      setUserDisplayName(nextName);
-      setManageStatusMessage("Name updated.");
-    } catch (updateNameError) {
-      const messageText =
-        updateNameError instanceof Error
-          ? updateNameError.message
-          : "Failed to update name.";
-      setError(messageText);
-    } finally {
-      setSavingManageName(false);
-    }
-  };
-
-  const handleSaveEmail = async () => {
-    const nextEmail = manageEmail.trim();
     if (!nextEmail || !nextEmail.includes("@")) {
       setManageStatusMessage("Enter a valid email.");
       return;
     }
 
+    setSavingManageName(true);
     setSavingManageEmail(true);
     setManageStatusMessage("");
     setError("");
 
     try {
-      const { error: updateError } = await supabase.auth.updateUser({
-        email: nextEmail,
-      });
+      let hasProfileChanges = false;
+      let hasEmailChange = false;
 
-      if (updateError) {
-        throw new Error(updateError.message);
+      if (nextName !== accountDisplayName) {
+        const { error: updateNameError } = await supabase.auth.updateUser({
+          data: { full_name: nextName },
+        });
+
+        if (updateNameError) {
+          throw new Error(updateNameError.message);
+        }
+
+        setUserDisplayName(nextName);
+        hasProfileChanges = true;
       }
 
-      setUserEmail(nextEmail);
-      setManageStatusMessage("Email update requested. Confirm via inbox.");
-    } catch (updateEmailError) {
+      if (normalizedNextEmail !== normalizedCurrentEmail) {
+        const { error: updateEmailError } = await supabase.auth.updateUser({
+          email: nextEmail,
+        });
+
+        if (updateEmailError) {
+          throw new Error(updateEmailError.message);
+        }
+
+        setUserEmail(nextEmail);
+        hasProfileChanges = true;
+        hasEmailChange = true;
+      }
+
+      if (!hasProfileChanges) {
+        setManageStatusMessage("No changes to save.");
+      } else if (hasEmailChange) {
+        setManageStatusMessage("Profile updated. Confirm the email change in your inbox.");
+      } else {
+        setManageStatusMessage("Profile updated.");
+      }
+
+      setIsManageProfileEditing(false);
+    } catch (updateProfileError) {
       const messageText =
-        updateEmailError instanceof Error
-          ? updateEmailError.message
-          : "Failed to update email.";
+        updateProfileError instanceof Error
+          ? updateProfileError.message
+          : "Failed to update profile information.";
       setError(messageText);
     } finally {
+      setSavingManageName(false);
       setSavingManageEmail(false);
     }
   };
 
+  const openChangePasswordLightbox = () => {
+    setManageStatusMessage("");
+    setManageCurrentPassword("");
+    setManageNewPassword("");
+    setManageConfirmPassword("");
+    setIsManagePasswordModalOpen(true);
+  };
+
+  const closeChangePasswordLightbox = () => {
+    if (savingManagePassword) {
+      return;
+    }
+    setIsManagePasswordModalOpen(false);
+    setManageCurrentPassword("");
+    setManageNewPassword("");
+    setManageConfirmPassword("");
+  };
+
   const handleSavePassword = async () => {
-    if (managePassword.length < 8) {
-      setManageStatusMessage("Password must contain at least 8 characters.");
+    const currentPassword = manageCurrentPassword.trim();
+    const nextPassword = manageNewPassword.trim();
+    const confirmPassword = manageConfirmPassword.trim();
+
+    if (!currentPassword) {
+      setManageStatusMessage("Current password is required.");
+      return;
+    }
+
+    if (nextPassword.length < 8) {
+      setManageStatusMessage("New password must contain at least 8 characters.");
+      return;
+    }
+
+    if (nextPassword !== confirmPassword) {
+      setManageStatusMessage("New password and confirmation do not match.");
+      return;
+    }
+
+    if (nextPassword === currentPassword) {
+      setManageStatusMessage("New password must be different from current password.");
+      return;
+    }
+
+    if (!userEmail) {
+      setManageStatusMessage("Current email is missing. Refresh and try again.");
       return;
     }
 
@@ -5134,21 +5502,34 @@ export default function ChatPage() {
     setError("");
 
     try {
+      const { error: verifyError } = await supabase.auth.signInWithPassword({
+        email: userEmail,
+        password: currentPassword,
+      });
+
+      if (verifyError) {
+        throw new Error("Current password is incorrect.");
+      }
+
       const { error: updateError } = await supabase.auth.updateUser({
-        password: managePassword,
+        password: nextPassword,
       });
 
       if (updateError) {
         throw new Error(updateError.message);
       }
 
-      setManagePassword("");
+      setIsManagePasswordModalOpen(false);
+      setManageCurrentPassword("");
+      setManageNewPassword("");
+      setManageConfirmPassword("");
       setManageStatusMessage("Password updated.");
     } catch (updatePasswordError) {
       const messageText =
         updatePasswordError instanceof Error
           ? updatePasswordError.message
           : "Failed to update password.";
+      setManageStatusMessage(messageText);
       setError(messageText);
     } finally {
       setSavingManagePassword(false);
@@ -5224,6 +5605,124 @@ export default function ChatPage() {
       setError(messageText);
     } finally {
       setCancelingSubscription(false);
+    }
+  };
+
+  const handleResumeStripeSubscription = async () => {
+    if (!cancelAtPeriodEnd) {
+      setManageStatusMessage("Subscription renewal is already active.");
+      return;
+    }
+
+    const {
+      data: { session },
+      error: sessionError,
+    } = await supabase.auth.getSession();
+
+    if (sessionError) {
+      setError(sessionError.message);
+      return;
+    }
+
+    if (!session?.access_token) {
+      setError("Unauthorized. Please sign in again.");
+      return;
+    }
+
+    setResumingSubscription(true);
+    setManageStatusMessage("");
+    setSettingsStatusMessage("");
+
+    try {
+      const response = await fetch("/api/stripe/subscription", {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+
+      const payload = (await response.json()) as StripeSubscriptionStateResponse;
+      if (!response.ok) {
+        throw new Error(payload.error || "Failed to resume subscription.");
+      }
+
+      const nextPeriodEnd =
+        payload.subscription && typeof payload.subscription.current_period_end === "string"
+          ? payload.subscription.current_period_end
+          : subscriptionRenewalDate;
+
+      if (typeof nextPeriodEnd === "string") {
+        setSubscriptionRenewalDate(nextPeriodEnd);
+      }
+
+      if (payload.subscription && typeof payload.subscription.status === "string") {
+        setSubscriptionStatus(payload.subscription.status);
+      }
+
+      setCancelAtPeriodEnd(Boolean(payload.subscription?.cancel_at_period_end));
+      setManageStatusMessage("Subscription renewal resumed.");
+      setSettingsStatusMessage("Subscription renewal resumed.");
+    } catch (resumeSubscriptionError) {
+      const messageText =
+        resumeSubscriptionError instanceof Error
+          ? resumeSubscriptionError.message
+          : "Failed to resume subscription.";
+      setError(messageText);
+      setManageStatusMessage(messageText);
+    } finally {
+      setResumingSubscription(false);
+    }
+  };
+
+  const handleOpenBillingPortal = async () => {
+    const {
+      data: { session },
+      error: sessionError,
+    } = await supabase.auth.getSession();
+
+    if (sessionError) {
+      setError(sessionError.message);
+      return;
+    }
+
+    if (!session?.access_token) {
+      setError("Unauthorized. Please sign in again.");
+      return;
+    }
+
+    setOpeningBillingPortal(true);
+    setSettingsStatusMessage("");
+    setManageStatusMessage("");
+
+    try {
+      const response = await fetch("/api/stripe/portal", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as { url?: string; error?: string };
+
+      if (!response.ok) {
+        throw new Error(payload.error || "Failed to open billing portal.");
+      }
+
+      if (!payload.url || typeof payload.url !== "string") {
+        throw new Error("Missing billing portal URL.");
+      }
+
+      window.location.href = payload.url;
+    } catch (openPortalError) {
+      const messageText =
+        openPortalError instanceof Error
+          ? openPortalError.message
+          : "Failed to open billing portal.";
+      setError(messageText);
+      setManageStatusMessage(messageText);
+      setSettingsStatusMessage(messageText);
+    } finally {
+      setOpeningBillingPortal(false);
     }
   };
 
@@ -5962,7 +6461,7 @@ export default function ChatPage() {
                         }.`
                       : `Status: ${subscriptionStatus ?? "-"}${
                           formatMessageTimestamp(subscriptionRenewalDate)
-                            ? ` • Renewal: ${formatMessageTimestamp(subscriptionRenewalDate)}`
+                            ? ` | Renewal: ${formatMessageTimestamp(subscriptionRenewalDate)}`
                             : ""
                         }`}
                   </p>
@@ -5977,6 +6476,18 @@ export default function ChatPage() {
                 )}
               </div>
             )}
+
+            {sidebarExpanded && isSuperAdmin ? (
+              <button
+                type="button"
+                onClick={() => {
+                  router.push("/admin-access");
+                }}
+                className="mb-3 inline-flex w-full items-center justify-center rounded-xl border border-sky-300/40 bg-sky-500/15 px-3 py-2 text-sm font-medium text-sky-100 transition hover:bg-sky-500/25"
+              >
+                Admin Access
+              </button>
+            ) : null}
 
             {sidebarExpanded ? (
               <button
@@ -6082,6 +6593,18 @@ export default function ChatPage() {
                 >
                   Settings
                 </button>
+                {isSuperAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeAccountDropdown();
+                      router.push("/admin-access");
+                    }}
+                    className="mt-1 flex w-full items-center rounded-xl px-3 py-2 text-left text-sm text-sky-100 transition hover:bg-sky-500/15"
+                  >
+                    Admin Access
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={openBuyCreditsLightbox}
@@ -6797,215 +7320,332 @@ export default function ChatPage() {
         >
           <div className="flex min-h-full items-start justify-center p-4 py-6">
             <div
-              className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl border border-emerald-300/30 bg-slate-950/92 p-4 shadow-[0_0_48px_rgba(16,185,129,0.22)] backdrop-blur-xl animate-[profilePanelIn_220ms_cubic-bezier(0.22,1,0.36,1)] sm:p-6"
+              className="w-full max-w-4xl rounded-3xl border border-emerald-300/30 bg-slate-950/92 p-4 shadow-[0_0_48px_rgba(16,185,129,0.22)] backdrop-blur-xl animate-[profilePanelIn_220ms_cubic-bezier(0.22,1,0.36,1)] sm:p-6"
               onClick={(event) => event.stopPropagation()}
             >
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <p className="text-lg font-semibold text-slate-100">Settings</p>
                   <p className="mt-1 text-sm text-slate-400">{accountDisplayName}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={closeSettingsLightbox}
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 text-xs text-slate-300 transition hover:text-slate-100"
-                  title="Close settings"
-                >
-                  X
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={openManageAccountLightbox}
+                    className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-3 py-2 text-xs font-semibold uppercase tracking-[0.08em] text-emerald-100 transition hover:bg-emerald-500/25 sm:px-4"
+                  >
+                    Manage Account
+                  </button>
+                  <button
+                    type="button"
+                    onClick={closeSettingsLightbox}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 text-xs text-slate-300 transition hover:text-slate-100"
+                    title="Close settings"
+                  >
+                    X
+                  </button>
+                </div>
               </div>
 
-              <div className="mt-5 grid gap-4">
-                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-100/80">
-                    Account
-                  </p>
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2">
-                      <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
-                        Remaining credits
-                      </p>
-                      <p className="mt-1 text-sm font-medium text-slate-100">
-                        {credits ?? 0}
-                      </p>
-                    </div>
-                    <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2">
-                      <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
-                        Subscription
-                      </p>
-                      <p className="mt-1 text-sm font-medium text-slate-100">
-                        {subscriptionName ?? "-"}
-                      </p>
-                    </div>
-                    <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2">
-                      <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
-                        Next renewal
-                      </p>
-                      <p className="mt-1 text-sm font-medium text-slate-100">
-                        {formatMessageTimestamp(subscriptionRenewalDate) || "-"}
-                      </p>
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        Status: {subscriptionStatus ?? "-"}
-                      </p>
-                    </div>
-                    <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2">
-                      <label
-                        htmlFor="account-language"
-                        className="text-[11px] uppercase tracking-[0.12em] text-slate-500"
-                      >
-                        Language
-                      </label>
-                      <select
-                        id="account-language"
-                        value={defaultLanguage}
-                        onChange={(event) => {
-                          void handleLanguageChange(event.target.value);
+              <div className="mt-5 rounded-2xl border border-slate-800/90 bg-slate-900/70 p-1">
+                <div className="grid grid-cols-2 gap-1 sm:grid-cols-5">
+                  {SETTINGS_TAB_OPTIONS.map((tab) => {
+                    const isActive = activeSettingsTab === tab.id;
+
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveSettingsTab(tab.id);
+                          if (tab.id !== "ai_behavior") {
+                            setIsCustomInstructionsEditing(false);
+                          }
                         }}
-                        disabled={updatingLanguage}
-                        className="input-base mt-1 w-full rounded-lg px-2 py-1.5 text-sm disabled:opacity-60"
+                        className={`rounded-xl border px-3 py-2 text-xs font-semibold uppercase tracking-[0.08em] transition ${
+                          isActive
+                            ? "border-emerald-300/45 bg-emerald-500/20 text-emerald-100"
+                            : "border-transparent bg-slate-900/50 text-slate-400 hover:border-slate-700/80 hover:text-slate-200"
+                        }`}
                       >
-                        {LANGUAGE_OPTIONS.map((option) => (
-                          <option key={option} value={option}>
-                            {option}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-3 sm:col-span-2">
-                      <div className="flex items-center justify-between gap-3">
-                        <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
-                          Custom instructions
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="mt-4 rounded-2xl border border-slate-800/90 bg-slate-900/78 p-4 sm:p-5">
+                <div
+                  key={activeSettingsTab}
+                  className="max-h-[62vh] overflow-y-auto pr-1 animate-[profilePanelIn_180ms_cubic-bezier(0.22,1,0.36,1)]"
+                >
+                  {activeSettingsTab === "general" && (
+                    <div className="space-y-4">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-100/80">
+                          General
                         </p>
-                        <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
-                          <input
-                            type="checkbox"
-                            checked={customInstructionsEnabled}
-                            onChange={(event) =>
-                              setCustomInstructionsEnabled(event.target.checked)
+                        <p className="mt-2 text-sm text-slate-400">
+                          Quick overview of your workspace settings.
+                        </p>
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                          <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                            Remaining credits
+                          </p>
+                          <p className="mt-1 text-base font-semibold text-slate-100">
+                            {credits ?? 0}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                          <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                            Subscription
+                          </p>
+                          <p className="mt-1 text-base font-semibold text-slate-100">
+                            {subscriptionName ?? "-"}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                          <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                            Language
+                          </p>
+                          <p className="mt-1 text-base font-semibold text-slate-100">
+                            {defaultLanguage}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <button
+                          type="button"
+                          onClick={() => setActiveSettingsTab("ai_behavior")}
+                          className="rounded-xl border border-slate-700/80 bg-slate-900/80 px-4 py-3 text-left transition hover:border-emerald-300/40 hover:bg-slate-900"
+                        >
+                          <p className="text-sm font-medium text-slate-100">AI Behavior</p>
+                          <p className="mt-1 text-xs text-slate-400">
+                            Language and custom instruction preferences.
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveSettingsTab("memory")}
+                          className="rounded-xl border border-slate-700/80 bg-slate-900/80 px-4 py-3 text-left transition hover:border-emerald-300/40 hover:bg-slate-900"
+                        >
+                          <p className="text-sm font-medium text-slate-100">Memory</p>
+                          <p className="mt-1 text-xs text-slate-400">
+                            Long-term memory and profile context management.
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveSettingsTab("conversations")}
+                          className="rounded-xl border border-slate-700/80 bg-slate-900/80 px-4 py-3 text-left transition hover:border-emerald-300/40 hover:bg-slate-900"
+                        >
+                          <p className="text-sm font-medium text-slate-100">Conversations</p>
+                          <p className="mt-1 text-xs text-slate-400">
+                            Archive, restore, or remove conversation history.
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveSettingsTab("account")}
+                          className="rounded-xl border border-slate-700/80 bg-slate-900/80 px-4 py-3 text-left transition hover:border-emerald-300/40 hover:bg-slate-900"
+                        >
+                          <p className="text-sm font-medium text-slate-100">Account</p>
+                          <p className="mt-1 text-xs text-slate-400">
+                            Billing visibility and direct access to account actions.
+                          </p>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {activeSettingsTab === "ai_behavior" && (
+                    <div className="space-y-4">
+                      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                        <label
+                          htmlFor="account-language"
+                          className="text-[11px] uppercase tracking-[0.12em] text-slate-500"
+                        >
+                          Language
+                        </label>
+                        <p className="mt-1 text-xs text-slate-400">
+                          Response language used by default in this workspace.
+                        </p>
+                        <select
+                          id="account-language"
+                          value={defaultLanguage}
+                          onChange={(event) => {
+                            void handleLanguageChange(event.target.value);
+                          }}
+                          disabled={updatingLanguage}
+                          className="input-base mt-2 w-full rounded-lg px-2 py-2 text-sm disabled:opacity-60"
+                        >
+                          {LANGUAGE_OPTIONS.map((option) => (
+                            <option key={option} value={option}>
+                              {option}
+                            </option>
+                          ))}
+                        </select>
+                      </section>
+
+                      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                              Custom instructions
+                            </p>
+                            <p className="mt-1 text-xs text-slate-400">
+                              Influence response style with persistent personal guidance.
+                            </p>
+                          </div>
+                          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                            <input
+                              type="checkbox"
+                              checked={customInstructionsEnabled}
+                              onChange={(event) =>
+                                setCustomInstructionsEnabled(event.target.checked)
+                              }
+                              className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-400"
+                            />
+                            Enabled
+                          </label>
+                        </div>
+
+                        {!isCustomInstructionsEditing ? (
+                          <div className="mt-3 rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+                            <p className="whitespace-pre-wrap text-sm text-slate-300">
+                              {customInstructionsSummary}
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="mt-3">
+                            <textarea
+                              value={customInstructions}
+                              onChange={(event) =>
+                                setCustomInstructions(
+                                  event.target.value.slice(0, CUSTOM_INSTRUCTIONS_MAX_CHARS)
+                                )
+                              }
+                              maxLength={CUSTOM_INSTRUCTIONS_MAX_CHARS}
+                              rows={5}
+                              placeholder="Example: Always answer in English. Keep responses concise."
+                              className="input-base w-full resize-y rounded-xl px-3 py-2 text-sm"
+                            />
+                            <p className="mt-1 text-right text-[11px] text-slate-500">
+                              {customInstructions.length}/{CUSTOM_INSTRUCTIONS_MAX_CHARS}
+                            </p>
+                          </div>
+                        )}
+
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          {isCustomInstructionsEditing ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void handleSaveMemoryPreferences();
+                                }}
+                                disabled={savingMemoryPreferences || clearingGlobalMemory}
+                                className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-3 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                              >
+                                {savingMemoryPreferences ? "Saving..." : "Save changes"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleCancelCustomInstructionsEdit}
+                                disabled={savingMemoryPreferences || clearingGlobalMemory}
+                                className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
+                              >
+                                Cancel
+                              </button>
+                              {customInstructions.trim().length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void handleClearCustomInstructions();
+                                  }}
+                                  disabled={savingMemoryPreferences || clearingGlobalMemory}
+                                  className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
+                                >
+                                  Clear instructions
+                                </button>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setIsCustomInstructionsEditing(true)}
+                                className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100"
+                              >
+                                Edit instructions
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void handleSaveMemoryPreferences();
+                                }}
+                                disabled={savingMemoryPreferences || clearingGlobalMemory}
+                                className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-3 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                              >
+                                {savingMemoryPreferences ? "Saving..." : "Save AI behavior"}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </section>
+                    </div>
+                  )}
+                  {activeSettingsTab === "memory" && (
+                    <div className="space-y-4">
+                      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                              Global memory
+                            </p>
+                            <p className="mt-1 text-xs text-slate-400">
+                              Stable long-term user information used to improve future answers.
+                            </p>
+                          </div>
+                          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                            <input
+                              type="checkbox"
+                              checked={globalMemoryEnabled}
+                              onChange={(event) => setGlobalMemoryEnabled(event.target.checked)}
+                              className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-400"
+                            />
+                            Enabled
+                          </label>
+                        </div>
+                        <div className="mt-3">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleSaveMemoryPreferences();
+                            }}
+                            disabled={
+                              savingMemoryPreferences ||
+                              clearingGlobalMemory ||
+                              loadingMemoryItems
                             }
-                            className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-400"
-                          />
-                          Enabled
-                        </label>
-                      </div>
-                      <p className="mt-2 text-xs text-slate-400">
-                        Manual behavior rules to influence responses for your account.
-                      </p>
-                      <textarea
-                        value={customInstructions}
-                        onChange={(event) =>
-                          setCustomInstructions(
-                            event.target.value.slice(0, CUSTOM_INSTRUCTIONS_MAX_CHARS)
-                          )
-                        }
-                        maxLength={CUSTOM_INSTRUCTIONS_MAX_CHARS}
-                        rows={4}
-                        placeholder="Example: Always answer in English. Keep responses concise."
-                        className="input-base mt-3 w-full resize-y rounded-xl px-3 py-2 text-sm"
-                      />
-                      <p className="mt-1 text-right text-[11px] text-slate-500">
-                        {customInstructions.length}/{CUSTOM_INSTRUCTIONS_MAX_CHARS}
-                      </p>
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void handleSaveMemoryPreferences();
-                          }}
-                          disabled={savingMemoryPreferences || clearingGlobalMemory}
-                          className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-3 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
-                        >
-                          {savingMemoryPreferences ? "Saving..." : "Save custom instructions"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void handleClearCustomInstructions();
-                          }}
-                          disabled={savingMemoryPreferences || clearingGlobalMemory}
-                          className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
-                        >
-                          Clear custom instructions
-                        </button>
-                      </div>
-                    </div>
+                            className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-3 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                          >
+                            {savingMemoryPreferences ? "Saving..." : "Save memory settings"}
+                          </button>
+                        </div>
+                      </section>
 
-                    <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-3 sm:col-span-2">
-                      <div className="flex items-center justify-between gap-3">
-                        <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
-                          Global memory
-                        </p>
-                        <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
-                          <input
-                            type="checkbox"
-                            checked={globalMemoryEnabled}
-                            onChange={(event) => setGlobalMemoryEnabled(event.target.checked)}
-                            className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-400"
-                          />
-                          Enabled
-                        </label>
-                      </div>
-                      <p className="mt-2 text-xs text-slate-400">
-                        Auto-extracted long-term facts are saved automatically and injected
-                        into future chats.
-                      </p>
-
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void handleSaveMemoryPreferences();
-                          }}
-                          disabled={
-                            savingMemoryPreferences ||
-                            clearingGlobalMemory ||
-                            loadingMemoryItems
-                          }
-                          className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-3 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
-                        >
-                          {savingMemoryPreferences
-                            ? "Saving..."
-                            : "Save memory settings"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void handleClearGlobalMemory();
-                          }}
-                          disabled={
-                            clearingGlobalMemory ||
-                            savingMemoryPreferences ||
-                            loadingMemoryItems
-                          }
-                          className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
-                        >
-                          {clearingGlobalMemory ? "Clearing..." : "Clear all global memories"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void handleClearConversationMemory();
-                          }}
-                          disabled={
-                            !currentConversationId ||
-                            clearingConversationMemory ||
-                            savingMemoryPreferences
-                          }
-                          className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
-                        >
-                          {clearingConversationMemory
-                            ? "Clearing..."
-                            : "Clear current conversation memory"}
-                        </button>
-                      </div>
-
-                      <div className="mt-4 rounded-xl border border-slate-800/90 bg-slate-900/70 p-3">
+                      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
                         <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
                           User profile memory
                         </p>
                         <p className="mt-1 text-xs text-slate-400">
-                          Compact long-term profile memory. Emotional or political noise is filtered
-                          out automatically.
+                          Compact long-term profile memory. Emotional or political noise is
+                          filtered out automatically.
                         </p>
                         <div className="mt-3 h-52 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/70 p-3">
                           {loadingMemoryItems ? (
@@ -7023,177 +7663,479 @@ export default function ChatPage() {
                         <p className="mt-2 text-[11px] text-slate-500">
                           Last update: {formatMessageTimestamp(memoryProfileUpdatedAt) || "-"}
                         </p>
-                      </div>
-                    </div>
-                  </div>
-                </section>
+                      </section>
 
-                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-100/80">
-                    Conversation management
-                  </p>
-                  <p className="mt-2 text-sm text-slate-400">
-                    Archive conversations from the sidebar menu. Archived chats stay read-only
-                    here until you unarchive or delete them.
-                  </p>
-
-                  <div className="mt-3 rounded-xl border border-slate-800/90 bg-slate-950/70 p-3">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
-                        Delete all discussions
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsDeleteAllConversationsModalOpen(true);
-                        }}
-                        disabled={deletingAllConversations}
-                        className="inline-flex items-center justify-center rounded-xl border border-red-300/45 bg-red-500/20 px-3 py-2 text-xs font-semibold text-red-100 transition hover:bg-red-500/30 disabled:opacity-60"
-                      >
-                        Delete all discussions
-                      </button>
-                    </div>
-                    <p className="mt-2 text-xs text-slate-400">
-                      This permanently removes all active and archived conversations.
-                    </p>
-                  </div>
-
-                  <div className="mt-4 rounded-xl border border-slate-800/90 bg-slate-950/70 p-3">
-                    <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
-                      Archived conversations
-                    </p>
-                    <div className="mt-3 max-h-72 overflow-y-auto space-y-2 pr-1">
-                      {loadingArchivedConversations ? (
-                        <p className="text-xs text-slate-400">Loading archived conversations...</p>
-                      ) : archivedConversations.length === 0 ? (
-                        <p className="text-xs text-slate-500">No archived conversations.</p>
-                      ) : (
-                        archivedConversations.map((conversation) => {
-                          const isOpen = openArchivedConversationId === conversation.id;
-                          const archivedMessages =
-                            archivedConversationMessagesById[conversation.id] ?? [];
-                          const isLoadingMessages =
-                            loadingArchivedConversationId === conversation.id;
-                          const restoring = restoringArchivedConversationId === conversation.id;
-                          const deleting = deletingArchivedConversationId === conversation.id;
-
-                          return (
-                            <div
-                              key={conversation.id}
-                              className="rounded-lg border border-slate-800 bg-slate-900/65 p-3"
+                      <details className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                        <summary className="cursor-pointer list-none text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                          Memory maintenance
+                        </summary>
+                        <p className="mt-2 text-xs text-slate-500">
+                          Destructive actions are grouped here to keep the main interface clean.
+                        </p>
+                        <div className="mt-3 space-y-3">
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+                            <p className="text-xs text-slate-300">
+                              Remove only memory for the currently selected conversation.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void handleClearConversationMemory();
+                              }}
+                              disabled={
+                                !currentConversationId ||
+                                clearingConversationMemory ||
+                                savingMemoryPreferences
+                              }
+                              className="mt-3 inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
                             >
-                              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                                <div className="min-w-0">
-                                  <p className="truncate text-sm font-medium text-slate-100">
-                                    {conversation.title}
-                                  </p>
-                                  <p className="mt-1 text-[11px] text-slate-500">
-                                    Archived: {formatMessageTimestamp(conversation.archived_at) || "-"}
-                                  </p>
-                                </div>
-                                <div className="flex flex-wrap gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      void handleToggleArchivedConversationRead(conversation.id);
-                                    }}
-                                    className="inline-flex items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900/85 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100"
-                                  >
-                                    {isOpen ? "Hide" : "Read"}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      void handleUnarchiveConversation(conversation);
-                                    }}
-                                    disabled={restoring || deleting}
-                                    className="inline-flex items-center justify-center rounded-lg border border-emerald-300/45 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
-                                  >
-                                    {restoring ? "Restoring..." : "Unarchive"}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      void handleDeleteArchivedConversation(conversation);
-                                    }}
-                                    disabled={deleting || restoring}
-                                    className="inline-flex items-center justify-center rounded-lg border border-red-300/45 bg-red-500/20 px-2.5 py-1.5 text-xs font-medium text-red-100 transition hover:bg-red-500/30 disabled:opacity-60"
-                                  >
-                                    {deleting ? "Deleting..." : "Delete"}
-                                  </button>
-                                </div>
-                              </div>
+                              {clearingConversationMemory
+                                ? "Clearing..."
+                                : "Clear current conversation memory"}
+                            </button>
+                          </div>
+                          <div className="rounded-lg border border-red-300/30 bg-red-500/10 p-3">
+                            <p className="text-xs text-red-100/90">
+                              Remove all stored global profile memories for your account.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void handleClearGlobalMemory();
+                              }}
+                              disabled={
+                                clearingGlobalMemory ||
+                                savingMemoryPreferences ||
+                                loadingMemoryItems
+                              }
+                              className="mt-3 inline-flex items-center justify-center rounded-xl border border-red-300/45 bg-red-500/20 px-3 py-2 text-sm font-medium text-red-100 transition hover:bg-red-500/30 disabled:opacity-60"
+                            >
+                              {clearingGlobalMemory ? "Clearing..." : "Clear all global memories"}
+                            </button>
+                          </div>
+                        </div>
+                      </details>
+                    </div>
+                  )}
+                  {activeSettingsTab === "conversations" && (
+                    <div className="space-y-4">
+                      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                          <div>
+                            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                              Delete all discussions
+                            </p>
+                            <p className="mt-1 text-xs text-slate-400">
+                              Permanently remove all active and archived conversations.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsDeleteAllConversationsModalOpen(true);
+                            }}
+                            disabled={deletingAllConversations}
+                            className="inline-flex items-center justify-center rounded-xl border border-red-300/45 bg-red-500/20 px-3 py-2 text-xs font-semibold text-red-100 transition hover:bg-red-500/30 disabled:opacity-60"
+                          >
+                            Delete all discussions
+                          </button>
+                        </div>
+                      </section>
 
-                              {isOpen && (
-                                <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
-                                  {isLoadingMessages ? (
-                                    <p className="text-xs text-slate-400">Loading messages...</p>
-                                  ) : archivedMessages.length === 0 ? (
-                                    <p className="text-xs text-slate-500">No messages found.</p>
-                                  ) : (
-                                    <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
-                                      {archivedMessages.map((message) => (
-                                        <div
-                                          key={message.id}
-                                          className="rounded-md border border-slate-800 bg-slate-900/80 p-2"
-                                        >
-                                          <p className="text-[11px] uppercase tracking-[0.08em] text-slate-500">
-                                            {message.role}
-                                            {" · "}
-                                            {formatMessageTimestamp(message.created_at) || "-"}
-                                          </p>
-                                          <p className="mt-1 whitespace-pre-wrap text-xs text-slate-200">
-                                            {message.content && message.content.trim().length > 0
-                                              ? message.content
-                                              : "[Empty]"}
-                                          </p>
+                      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                        <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                          Archived conversations
+                        </p>
+                        <p className="mt-1 text-xs text-slate-400">
+                          Read, unarchive, or delete archived conversations.
+                        </p>
+                        <div className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">
+                          {loadingArchivedConversations ? (
+                            <p className="text-xs text-slate-400">
+                              Loading archived conversations...
+                            </p>
+                          ) : archivedConversations.length === 0 ? (
+                            <p className="text-xs text-slate-500">No archived conversations.</p>
+                          ) : (
+                            archivedConversations.map((conversation) => {
+                              const isOpen = openArchivedConversationId === conversation.id;
+                              const archivedMessages =
+                                archivedConversationMessagesById[conversation.id] ?? [];
+                              const isLoadingMessages =
+                                loadingArchivedConversationId === conversation.id;
+                              const restoring =
+                                restoringArchivedConversationId === conversation.id;
+                              const deleting =
+                                deletingArchivedConversationId === conversation.id;
+
+                              return (
+                                <div
+                                  key={conversation.id}
+                                  className="rounded-lg border border-slate-800 bg-slate-900/65 p-3"
+                                >
+                                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                    <div className="min-w-0">
+                                      <p className="truncate text-sm font-medium text-slate-100">
+                                        {conversation.title}
+                                      </p>
+                                      <p className="mt-1 text-[11px] text-slate-500">
+                                        Archived:{" "}
+                                        {formatMessageTimestamp(conversation.archived_at) || "-"}
+                                      </p>
+                                    </div>
+                                    <div className="flex flex-wrap gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          void handleToggleArchivedConversationRead(
+                                            conversation.id
+                                          );
+                                        }}
+                                        className="inline-flex items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900/85 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100"
+                                      >
+                                        {isOpen ? "Hide" : "Read"}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          void handleUnarchiveConversation(conversation);
+                                        }}
+                                        disabled={restoring || deleting}
+                                        className="inline-flex items-center justify-center rounded-lg border border-emerald-300/45 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                                      >
+                                        {restoring ? "Restoring..." : "Unarchive"}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          void handleDeleteArchivedConversation(conversation);
+                                        }}
+                                        disabled={deleting || restoring}
+                                        className="inline-flex items-center justify-center rounded-lg border border-red-300/45 bg-red-500/20 px-2.5 py-1.5 text-xs font-medium text-red-100 transition hover:bg-red-500/30 disabled:opacity-60"
+                                      >
+                                        {deleting ? "Deleting..." : "Delete"}
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {isOpen && (
+                                    <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                                      {isLoadingMessages ? (
+                                        <p className="text-xs text-slate-400">
+                                          Loading messages...
+                                        </p>
+                                      ) : archivedMessages.length === 0 ? (
+                                        <p className="text-xs text-slate-500">
+                                          No messages found.
+                                        </p>
+                                      ) : (
+                                        <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
+                                          {archivedMessages.map((message) => (
+                                            <div
+                                              key={message.id}
+                                              className="rounded-md border border-slate-800 bg-slate-900/80 p-2"
+                                            >
+                                              <p className="text-[11px] uppercase tracking-[0.08em] text-slate-500">
+                                                {message.role} |{" "}
+                                                {formatMessageTimestamp(message.created_at) || "-"}
+                                              </p>
+                                              <p className="mt-1 whitespace-pre-wrap text-xs text-slate-200">
+                                                {message.content &&
+                                                message.content.trim().length > 0
+                                                  ? message.content
+                                                  : "[Empty]"}
+                                              </p>
+                                            </div>
+                                          ))}
                                         </div>
-                                      ))}
+                                      )}
                                     </div>
                                   )}
                                 </div>
-                              )}
-                            </div>
-                          );
-                        })
-                      )}
+                              );
+                            })
+                          )}
+                        </div>
+                      </section>
                     </div>
-                  </div>
-                </section>
+                  )}
+                  {activeSettingsTab === "account" && (
+                    <div className="space-y-4">
+                      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                        <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                          Account status
+                        </p>
+                        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+                            <p className="text-[11px] uppercase tracking-[0.1em] text-slate-500">
+                              Remaining credits
+                            </p>
+                            <p className="mt-1 text-base font-semibold text-slate-100">
+                              {credits ?? 0}
+                            </p>
+                          </div>
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+                            <p className="text-[11px] uppercase tracking-[0.1em] text-slate-500">
+                              Subscription
+                            </p>
+                            <p className="mt-1 text-base font-semibold text-slate-100">
+                              {subscriptionName ?? "-"}
+                            </p>
+                            <p className="mt-1 text-xs text-slate-500">
+                              Status: {subscriptionStatus ?? "-"}
+                            </p>
+                          </div>
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 sm:col-span-2">
+                            <p className="text-[11px] uppercase tracking-[0.1em] text-slate-500">
+                              Next renewal
+                            </p>
+                            <p className="mt-1 text-sm font-medium text-slate-100">
+                              {formatMessageTimestamp(subscriptionRenewalDate) || "-"}
+                            </p>
+                          </div>
+                        </div>
+                      </section>
 
-                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-100/80">
-                    Manage
-                  </p>
-                  <p className="mt-2 text-sm text-slate-400">
-                    Open full account management for identity, security, and billing.
-                  </p>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={openManageAccountLightbox}
-                      className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25"
-                    >
-                      Manage Account
-                    </button>
-                    {!hasActiveSubscription && (
-                      <button
-                        type="button"
-                        onClick={goToPricingPage}
-                        className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100"
-                      >
-                        View Plans
-                      </button>
-                    )}
-                  </div>
-                </section>
+                      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                        <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                          Billing controls
+                        </p>
+                        <p className="mt-1 text-xs text-slate-400">
+                          Manage payment method, subscription renewal, and billing details.
+                        </p>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleOpenBillingPortal();
+                            }}
+                            disabled={openingBillingPortal}
+                            className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                          >
+                            {openingBillingPortal ? "Opening..." : "Manage payment method"}
+                          </button>
+                          {hasActiveSubscription && cancelAtPeriodEnd && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void handleResumeStripeSubscription();
+                              }}
+                              disabled={resumingSubscription || cancelingSubscription}
+                              className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                            >
+                              {resumingSubscription ? "Resuming..." : "Resume renewal"}
+                            </button>
+                          )}
+                          {hasActiveSubscription && !cancelAtPeriodEnd && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void handleCancelStripeSubscription();
+                              }}
+                              disabled={cancelingSubscription || resumingSubscription}
+                              className="inline-flex items-center justify-center rounded-xl border border-red-300/35 bg-red-500/10 px-4 py-2 text-sm font-medium text-red-100 transition hover:bg-red-500/20 disabled:opacity-60"
+                            >
+                              {cancelingSubscription ? "Processing..." : "Cancel renewal"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={openManageAccountLightbox}
+                            className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25"
+                          >
+                            Manage Account
+                          </button>
+                          {!hasActiveSubscription && (
+                            <button
+                              type="button"
+                              onClick={goToPricingPage}
+                              className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100"
+                            >
+                              View Plans
+                            </button>
+                          )}
+                        </div>
+                      </section>
 
-                {settingsStatusMessage && (
-                  <p className="rounded-xl border border-emerald-300/35 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-100">
-                    {settingsStatusMessage}
-                  </p>
-                )}
+                      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                              Invoice history
+                            </p>
+                            <p className="mt-1 text-xs text-slate-400">
+                              View your invoices and download PDF receipts.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void loadBillingInvoices();
+                            }}
+                            disabled={loadingBillingInvoices}
+                            className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
+                          >
+                            {loadingBillingInvoices ? "Refreshing..." : "Refresh"}
+                          </button>
+                        </div>
+
+                        <div className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">
+                          {loadingBillingInvoices ? (
+                            <p className="text-xs text-slate-400">Loading invoices...</p>
+                          ) : billingInvoices.length === 0 ? (
+                            <p className="text-xs text-slate-500">No invoices available yet.</p>
+                          ) : (
+                            billingInvoices.map((invoice) => {
+                              const billedAmount =
+                                typeof invoice.amount_paid_cents === "number" &&
+                                invoice.amount_paid_cents > 0
+                                  ? invoice.amount_paid_cents
+                                  : invoice.amount_due_cents;
+
+                              return (
+                                <div
+                                  key={invoice.id}
+                                  className="rounded-lg border border-slate-800 bg-slate-900/70 p-3"
+                                >
+                                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                    <div>
+                                      <p className="text-sm font-medium text-slate-100">
+                                        {invoice.provider_invoice_id ?? "Invoice"}
+                                      </p>
+                                      <p className="mt-1 text-xs text-slate-400">
+                                        {formatPlanPrice(billedAmount, invoice.currency)}
+                                        {" | "}
+                                        {invoice.status ?? "unknown"}
+                                      </p>
+                                      <p className="mt-1 text-[11px] text-slate-500">
+                                        {formatMessageTimestamp(
+                                          invoice.period_end ?? invoice.created_at
+                                        ) || "-"}
+                                      </p>
+                                    </div>
+                                    <div className="flex flex-wrap gap-2">
+                                      {invoice.hosted_invoice_url && (
+                                        <a
+                                          href={invoice.hosted_invoice_url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900/85 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100"
+                                        >
+                                          Open invoice
+                                        </a>
+                                      )}
+                                      {invoice.invoice_pdf_url && (
+                                        <a
+                                          href={invoice.invoice_pdf_url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center justify-center rounded-lg border border-emerald-300/45 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-100 transition hover:bg-emerald-500/25"
+                                        >
+                                          Download PDF
+                                        </a>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      </section>
+
+                      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                              Credit ledger
+                            </p>
+                            <p className="mt-1 text-xs text-slate-400">
+                              Immutable history of every credit add/debit with source and Stripe event.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void loadCreditLedger();
+                            }}
+                            disabled={loadingCreditLedger}
+                            className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
+                          >
+                            {loadingCreditLedger ? "Refreshing..." : "Refresh"}
+                          </button>
+                        </div>
+
+                        <div className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">
+                          {loadingCreditLedger ? (
+                            <p className="text-xs text-slate-400">Loading credit ledger...</p>
+                          ) : creditLedgerEntries.length === 0 ? (
+                            <p className="text-xs text-slate-500">No ledger entries yet.</p>
+                          ) : (
+                            creditLedgerEntries.map((entry) => {
+                              const delta = typeof entry.credits_delta === "number"
+                                ? entry.credits_delta
+                                : 0;
+                              const deltaLabel = `${delta > 0 ? "+" : ""}${delta}`;
+                              const deltaClass =
+                                delta > 0
+                                  ? "text-emerald-200"
+                                  : delta < 0
+                                    ? "text-red-200"
+                                    : "text-slate-200";
+
+                              return (
+                                <div
+                                  key={typeof entry.id === "number" ? entry.id : `${entry.created_at ?? "row"}`}
+                                  className="rounded-lg border border-slate-800 bg-slate-900/70 p-3"
+                                >
+                                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                                    <div>
+                                      <p className="text-sm font-medium text-slate-100">
+                                        {entry.reason ?? entry.operation ?? "credit_event"}
+                                      </p>
+                                      <p className="mt-1 text-xs text-slate-400">
+                                        Source: {entry.source ?? "-"}
+                                      </p>
+                                      <p className="mt-1 text-[11px] text-slate-500">
+                                        {formatMessageTimestamp(entry.created_at) || "-"}
+                                      </p>
+                                    </div>
+                                    <div className="text-left sm:text-right">
+                                      <p className={`text-sm font-semibold ${deltaClass}`}>
+                                        {deltaLabel} credits
+                                      </p>
+                                      <p className="mt-1 text-xs text-slate-400">
+                                        {typeof entry.balance_before === "number"
+                                          ? entry.balance_before
+                                          : "-"}{" "}
+                                        {" -> "}
+                                        {typeof entry.balance_after === "number"
+                                          ? entry.balance_after
+                                          : "-"}
+                                      </p>
+                                      {entry.stripe_event_id && (
+                                        <p className="mt-1 text-[11px] text-slate-500">
+                                          Stripe event: {entry.stripe_event_id}
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      </section>
+                    </div>
+                  )}
+                </div>
               </div>
+
+              {settingsStatusMessage && (
+                <p className="mt-4 rounded-xl border border-emerald-300/35 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-100 transition-all duration-200">
+                  {settingsStatusMessage}
+                </p>
+              )}
             </div>
           </div>
         </div>
@@ -7226,107 +8168,187 @@ export default function ChatPage() {
                 </button>
               </div>
 
-              <div className="mt-5 grid gap-4">
-                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4">
-                  <label className="text-sm font-medium text-slate-100">Change name</label>
-                  <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-                    <input
-                      value={manageName}
-                      onChange={(event) => setManageName(event.target.value)}
-                      placeholder="Your name"
-                      className="input-base flex-1 rounded-xl px-3 py-2 text-sm"
-                    />
+              <div className="mt-5 space-y-4">
+                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4 sm:p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium text-slate-100">Profile Information</p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Basic account identity details.
+                      </p>
+                    </div>
+                    {!isManageProfileEditing && (
+                      <button
+                        type="button"
+                        onClick={handleStartProfileEdit}
+                        className="rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25"
+                      >
+                        Edit
+                      </button>
+                    )}
+                  </div>
+
+                  {!isManageProfileEditing ? (
+                    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-xl border border-slate-800 bg-slate-950/65 p-3">
+                        <p className="text-[11px] uppercase tracking-[0.1em] text-slate-500">Name</p>
+                        <p className="mt-1 text-sm font-medium text-slate-100">{accountDisplayName}</p>
+                      </div>
+                      <div className="rounded-xl border border-slate-800 bg-slate-950/65 p-3">
+                        <p className="text-[11px] uppercase tracking-[0.1em] text-slate-500">Email</p>
+                        <p className="mt-1 text-sm font-medium text-slate-100">{userEmail ?? "-"}</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                      <div className="sm:col-span-1">
+                        <label className="text-xs font-medium uppercase tracking-[0.1em] text-slate-400">
+                          Name
+                        </label>
+                        <input
+                          value={manageName}
+                          onChange={(event) => setManageName(event.target.value)}
+                          placeholder="Your name"
+                          className="input-base mt-1 w-full rounded-xl px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div className="sm:col-span-1">
+                        <label className="text-xs font-medium uppercase tracking-[0.1em] text-slate-400">
+                          Email
+                        </label>
+                        <input
+                          value={manageEmail}
+                          onChange={(event) => setManageEmail(event.target.value)}
+                          placeholder="name@example.com"
+                          className="input-base mt-1 w-full rounded-xl px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <div className="flex flex-wrap justify-end gap-2 sm:col-span-2">
+                        <button
+                          type="button"
+                          onClick={handleCancelProfileEdit}
+                          disabled={savingManageName || savingManageEmail}
+                          className="rounded-xl border border-slate-700/80 bg-slate-900/85 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleSaveProfileInformation();
+                          }}
+                          disabled={savingManageName || savingManageEmail}
+                          className="rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                        >
+                          {savingManageName || savingManageEmail ? "Saving..." : "Save"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+
+                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4 sm:p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium text-slate-100">Password</p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Keep your account secure with a strong password.
+                      </p>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        void handleSaveDisplayName();
-                      }}
-                      disabled={savingManageName}
-                      className="rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                      onClick={openChangePasswordLightbox}
+                      className="rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25"
                     >
-                      {savingManageName ? "Saving..." : "Save"}
+                      Change password
                     </button>
                   </div>
                 </section>
 
-                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4">
-                  <label className="text-sm font-medium text-slate-100">Change email</label>
-                  <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-                    <input
-                      value={manageEmail}
-                      onChange={(event) => setManageEmail(event.target.value)}
-                      placeholder="name@example.com"
-                      className="input-base flex-1 rounded-xl px-3 py-2 text-sm"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void handleSaveEmail();
-                      }}
-                      disabled={savingManageEmail}
-                      className="rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
-                    >
-                      {savingManageEmail ? "Saving..." : "Save"}
-                    </button>
-                  </div>
-                </section>
-
-                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4">
-                  <label className="text-sm font-medium text-slate-100">Change password</label>
-                  <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-                    <input
-                      type="password"
-                      value={managePassword}
-                      onChange={(event) => setManagePassword(event.target.value)}
-                      placeholder="New password (min 8 chars)"
-                      className="input-base flex-1 rounded-xl px-3 py-2 text-sm"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void handleSavePassword();
-                      }}
-                      disabled={savingManagePassword}
-                      className="rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
-                    >
-                      {savingManagePassword ? "Saving..." : "Update"}
-                    </button>
-                  </div>
-                </section>
-
-                <section className="rounded-2xl border border-red-300/35 bg-red-500/10 p-4">
-                  <p className="text-sm font-medium text-red-200">Cancel Stripe subscription</p>
-                  <p className="mt-1 text-xs text-red-200/80">
-                    {cancelAtPeriodEnd
-                      ? `Cancellation already scheduled. You keep access until ${
-                          formatMessageTimestamp(subscriptionRenewalDate) || "the period end"
-                        }.`
-                      : `When canceled, your access stays active until ${
-                          formatMessageTimestamp(subscriptionRenewalDate) || "the end of the current period"
-                        }.`}
+                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4 sm:p-5">
+                  <p className="text-sm font-medium text-slate-100">Subscription</p>
+                  <p className="mt-1 text-xs text-slate-400">
+                    {hasActiveSubscription
+                      ? cancelAtPeriodEnd
+                        ? `Cancellation already scheduled. Access remains active until ${
+                            formatMessageTimestamp(subscriptionRenewalDate) || "the period end"
+                          }.`
+                        : `When canceled, your access remains active until ${
+                            formatMessageTimestamp(subscriptionRenewalDate) ||
+                            "the end of the current period"
+                          }.`
+                      : "No active paid subscription on this account."}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void handleCancelStripeSubscription();
-                    }}
-                    disabled={cancelingSubscription || cancelAtPeriodEnd}
-                    className="mt-3 rounded-xl border border-red-300/45 bg-red-500/20 px-4 py-2 text-sm font-medium text-red-100 transition hover:bg-red-500/30 disabled:opacity-60"
-                  >
-                    {cancelingSubscription
-                      ? "Processing..."
-                      : cancelAtPeriodEnd
-                        ? "Cancellation scheduled"
-                        : "Cancel subscription"}
-                  </button>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {hasActiveSubscription ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleOpenBillingPortal();
+                          }}
+                          disabled={openingBillingPortal}
+                          className="rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                        >
+                          {openingBillingPortal ? "Opening..." : "Manage payment method"}
+                        </button>
+                        {cancelAtPeriodEnd ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleResumeStripeSubscription();
+                            }}
+                            disabled={resumingSubscription || cancelingSubscription}
+                            className="rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                          >
+                            {resumingSubscription ? "Resuming..." : "Resume renewal"}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleCancelStripeSubscription();
+                            }}
+                            disabled={cancelingSubscription || resumingSubscription}
+                            className="rounded-xl border border-red-300/35 bg-red-500/10 px-4 py-2 text-sm font-medium text-red-100 transition hover:bg-red-500/20 disabled:opacity-60"
+                          >
+                            {cancelingSubscription ? "Processing..." : "Cancel subscription"}
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={goToPricingPage}
+                          className="rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25"
+                        >
+                          View plans
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleOpenBillingPortal();
+                          }}
+                          disabled={openingBillingPortal}
+                          className="rounded-xl border border-slate-700/80 bg-slate-900/85 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
+                        >
+                          {openingBillingPortal ? "Opening..." : "Manage payment method"}
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </section>
 
-                <section className="rounded-2xl border border-red-400/40 bg-red-500/15 p-4">
-                  <p className="text-sm font-medium text-red-100">Delete account</p>
+                <section className="mx-auto w-full max-w-2xl rounded-2xl border border-red-400/35 bg-red-500/10 p-4 sm:p-5">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-red-100/80">
+                    Danger Zone
+                  </p>
+                  <p className="mt-2 text-sm font-medium text-red-100">Delete account</p>
                   <p className="mt-1 text-xs text-red-100/85">
-                    This is irreversible. All your data will be permanently deleted and your
-                    remaining credits will be lost. If you have a paid plan, subscription renewal
-                    is canceled with no refund for the current billing period.
+                    This is irreversible. All your data will be permanently deleted and remaining
+                    credits will be lost. Paid plans stop renewing, with no refund for the current
+                    billing period.
                   </p>
                   <button
                     type="button"
@@ -7346,6 +8368,94 @@ export default function ChatPage() {
                     {manageStatusMessage}
                   </p>
                 )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isManageAccountModalOpen && isManagePasswordModalOpen && (
+        <div
+          className="fixed inset-0 z-[10081] bg-black/70 backdrop-blur-[3px]"
+          onClick={closeChangePasswordLightbox}
+        >
+          <div className="flex min-h-full items-center justify-center p-4">
+            <div
+              className="w-full max-w-md rounded-3xl border border-emerald-300/30 bg-slate-950/95 p-5 shadow-[0_0_46px_rgba(16,185,129,0.22)] backdrop-blur-xl sm:p-6"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-100/80">
+                Security
+              </p>
+              <h3 className="mt-2 text-lg font-semibold text-slate-100">Change password</h3>
+              <p className="mt-1 text-sm text-slate-400">
+                Confirm your current password before setting a new one.
+              </p>
+
+              <div className="mt-4 space-y-3">
+                <div>
+                  <label className="text-xs font-medium uppercase tracking-[0.1em] text-slate-400">
+                    Current password
+                  </label>
+                  <input
+                    type="password"
+                    value={manageCurrentPassword}
+                    onChange={(event) => setManageCurrentPassword(event.target.value)}
+                    placeholder="Current password"
+                    className="input-base mt-1 w-full rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium uppercase tracking-[0.1em] text-slate-400">
+                    New password
+                  </label>
+                  <input
+                    type="password"
+                    value={manageNewPassword}
+                    onChange={(event) => setManageNewPassword(event.target.value)}
+                    placeholder="New password (min 8 chars)"
+                    className="input-base mt-1 w-full rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium uppercase tracking-[0.1em] text-slate-400">
+                    Confirm new password
+                  </label>
+                  <input
+                    type="password"
+                    value={manageConfirmPassword}
+                    onChange={(event) => setManageConfirmPassword(event.target.value)}
+                    placeholder="Repeat new password"
+                    className="input-base mt-1 w-full rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              {manageStatusMessage && (
+                <p className="mt-4 rounded-xl border border-emerald-300/35 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-100">
+                  {manageStatusMessage}
+                </p>
+              )}
+
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={closeChangePasswordLightbox}
+                  disabled={savingManagePassword}
+                  className="rounded-xl border border-slate-700/80 bg-slate-900/85 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleSavePassword();
+                  }}
+                  disabled={savingManagePassword}
+                  className="rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                >
+                  {savingManagePassword ? "Updating..." : "Update password"}
+                </button>
               </div>
             </div>
           </div>
