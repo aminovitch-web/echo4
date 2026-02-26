@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
+import { enforceApiRateLimit } from "@/lib/server/api-rate-limit";
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
 import { getStripeClient } from "@/lib/server/stripe";
 
@@ -100,6 +101,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
     }
 
+    const rateLimitResponse = await enforceApiRateLimit({
+      request,
+      scope: "billing.subscription.cancel",
+      userId: user.id,
+      userLimit: 6,
+      ipLimit: 30,
+      windowSeconds: 60,
+      errorMessage: "Too many subscription actions. Try again shortly.",
+    });
+    if (rateLimitResponse) {
+      return rateLimitResponse;
+    }
+
     const row = await getLatestActiveSubscriptionRow(user.id);
     if (!row?.stripe_subscription_id) {
       return NextResponse.json(
@@ -151,6 +165,19 @@ export async function PATCH(request: Request) {
 
     if (!user) {
       return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+    }
+
+    const rateLimitResponse = await enforceApiRateLimit({
+      request,
+      scope: "billing.subscription.resume",
+      userId: user.id,
+      userLimit: 6,
+      ipLimit: 30,
+      windowSeconds: 60,
+      errorMessage: "Too many subscription actions. Try again shortly.",
+    });
+    if (rateLimitResponse) {
+      return rateLimitResponse;
     }
 
     const row = await getLatestActiveSubscriptionRow(user.id);

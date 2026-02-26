@@ -3,12 +3,17 @@
 import Link from "next/link";
 import { FormEvent, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import TurnstileWidget from "@/components/turnstile-widget";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetSignal, setCaptchaResetSignal] = useState(0);
+  const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ?? "";
+  const captchaRequired = turnstileSiteKey.length > 0;
 
   const logSecurityEvent = async (input: {
     metadata?: Record<string, unknown>;
@@ -47,11 +52,21 @@ export default function ForgotPasswordPage() {
     setSuccessMessage("");
     setErrorMessage("");
 
+    if (captchaRequired && !captchaToken) {
+      setErrorMessage("Please complete the captcha challenge.");
+      setLoading(false);
+      return;
+    }
+
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo: resolveRedirectUrl(),
+      captchaToken: captchaToken ?? undefined,
     });
 
     if (error) {
+      if (captchaRequired) {
+        setCaptchaResetSignal((current) => current + 1);
+      }
       void logSecurityEvent({
         metadata: {
           email,
@@ -123,6 +138,13 @@ export default function ForgotPasswordPage() {
                 placeholder="you@example.com"
               />
             </div>
+
+            <TurnstileWidget
+              siteKey={turnstileSiteKey}
+              onTokenChange={setCaptchaToken}
+              onError={setErrorMessage}
+              resetSignal={captchaResetSignal}
+            />
 
             <button
               type="submit"

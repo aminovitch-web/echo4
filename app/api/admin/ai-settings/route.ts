@@ -5,6 +5,7 @@ import {
   upsertAiRuntimeSettings,
   type UpsertAiRuntimeSettingsInput,
 } from "@/lib/server/ai-runtime-settings";
+import { enforceApiRateLimit } from "@/lib/server/api-rate-limit";
 import {
   logAdminAction,
   requireAdminFromSessionCookie,
@@ -87,6 +88,19 @@ export async function PUT(request: Request) {
     const guard = await requireAdminFromSessionCookie(request, { requireSuperAdmin: true });
     if (!guard.ok) {
       return guard.response;
+    }
+
+    const rateLimitResponse = await enforceApiRateLimit({
+      request,
+      scope: "admin.ai_settings.update",
+      userId: guard.userId,
+      userLimit: 12,
+      ipLimit: 40,
+      windowSeconds: 60,
+      errorMessage: "Too many AI settings updates. Try again shortly.",
+    });
+    if (rateLimitResponse) {
+      return rateLimitResponse;
     }
 
     let body: RequestBody;

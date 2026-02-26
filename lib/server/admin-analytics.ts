@@ -164,6 +164,7 @@ export const getAdminUsersPage = async (input: {
   status?: string;
   page?: number;
   perPage?: number;
+  includeE2E?: boolean;
 }) => {
   const adminClient = getSupabaseAdminClient();
   const page = Math.max(1, input.page ?? 1);
@@ -171,60 +172,188 @@ export const getAdminUsersPage = async (input: {
   const search = (input.search ?? "").trim().toLowerCase();
   const planFilter = (input.plan ?? "").trim().toLowerCase();
   const statusFilter = (input.status ?? "").trim().toLowerCase();
+  const includeE2E = input.includeE2E === true;
 
-  const { data: authData, error: authError } = await adminClient.auth.admin.listUsers({
-    page,
-    perPage,
-  });
-  if (authError) {
-    throw authError;
+  const allAuthUsers: Array<{
+    id: string;
+    email?: string | null;
+    created_at?: string | null;
+    last_sign_in_at?: string | null;
+    user_metadata?: Record<string, unknown> | null;
+    raw_user_meta_data?: Record<string, unknown> | null;
+  }> = [];
+  const authFetchPerPage = 200;
+  let authFetchPage = 1;
+  let totalFromAuthApi: number | null = null;
+
+  while (true) {
+    const { data: authData, error: authError } = await adminClient.auth.admin.listUsers({
+      page: authFetchPage,
+      perPage: authFetchPerPage,
+    });
+    if (authError) {
+      throw authError;
+    }
+
+    const batch = (authData?.users as Array<{
+      id: string;
+      email?: string | null;
+      created_at?: string | null;
+      last_sign_in_at?: string | null;
+      user_metadata?: Record<string, unknown> | null;
+      raw_user_meta_data?: Record<string, unknown> | null;
+    }> | null) ?? [];
+    allAuthUsers.push(...batch);
+    totalFromAuthApi =
+      typeof authData?.total === "number" ? authData.total : totalFromAuthApi;
+
+    if (batch.length < authFetchPerPage) {
+      break;
+    }
+    if (typeof totalFromAuthApi === "number" && allAuthUsers.length >= totalFromAuthApi) {
+      break;
+    }
+
+    authFetchPage += 1;
   }
 
-  const users = authData?.users ?? [];
-  const userIds = users.map((row) => row.id);
+  const isE2EAuthUser = (user: {
+    email?: string | null;
+    user_metadata?: Record<string, unknown> | null;
+    raw_user_meta_data?: Record<string, unknown> | null;
+  }) => {
+    const email = (user.email ?? "").toLowerCase();
+    if (email.startsWith("e2e-")) {
+      return true;
+    }
 
-  const [profilesRes, subscriptionsRes, adminStateRes, purchasesRes] = await Promise.all([
-    userIds.length > 0
-      ? adminClient
-          .from("profiles")
-          .select("id, credits, created_at")
-          .in("id", userIds)
-      : Promise.resolve({ data: [], error: null }),
-    userIds.length > 0
-      ? adminClient
-          .from("user_subscriptions")
-          .select(
-            "user_id, plan_id, status, created_at, stripe_customer_id, subscription_plans(display_name)"
-          )
-          .in("user_id", userIds)
-          .order("created_at", { ascending: false })
-      : Promise.resolve({ data: [], error: null }),
-    userIds.length > 0
-      ? adminClient
-          .from("user_admin_state")
-          .select("user_id, status, last_activity_at")
-          .in("user_id", userIds)
-      : Promise.resolve({ data: [], error: null }),
-    userIds.length > 0
-      ? adminClient
-          .from("user_credit_purchases")
-          .select("user_id, credits_remaining")
-          .in("user_id", userIds)
-          .gt("credits_remaining", 0)
-      : Promise.resolve({ data: [], error: null }),
-  ]);
+    const metadata = user.user_metadata ?? user.raw_user_meta_data ?? null;
+    if (!metadata || typeof metadata !== "object") {
+      return false;
+    }
 
-  if (profilesRes.error) throw profilesRes.error;
-  if (subscriptionsRes.error) throw subscriptionsRes.error;
-  if (adminStateRes.error) throw adminStateRes.error;
-  if (purchasesRes.error) throw purchasesRes.error;
+    const e2eFlag = (metadata as Record<string, unknown>).e2e;
+    if (e2eFlag === true) {
+      return true;
+    }
+    if (typeof e2eFlag === "string" && e2eFlag.trim().toLowerCase() === "true") {
+      return true;
+    }
+
+    return false;
+  };
+
+  const baseUsers = includeE2E ? allAuthUsers : allAuthUsers.filter((row) => !isE2EAuthUser(row));
+  const userIds = baseUsers.map((row) => row.id);
+  const chunkSize = 200;
+  const userIdChunks: string[][] = [];
+  for (let index = 0; index < userIds.length; index += chunkSize) {
+    userIdChunks.push(userIds.slice(index, index + chunkSize));
+  }
+
+  const profileRows: Array<{ id: string; credits: number | null; created_at: string | null }> = [];
+  const subscriptionRows: Array<{
+    user_id: string;
+    plan_id: string | null;
+    status: string | null;
+    stripe_customer_id: string | null;
+    subscription_plans:
+      | { display_name: string | null }
+      | Array<{ display_name: string | null }>
+      | null;
+  }> = [];
+  const adminStateRows: Array<{
+    user_id: string;
+    status: string | null;
+    last_activity_at: string | null;
+  }> = [];
+  const purchaseRows: Array<{ user_id: string; credits_remaining: number | null }> = [];
+
+  for (const chunk of userIdChunks) {
+    const [profilesRes, subscriptionsRes, adminStateRes, purchasesRes] = await Promise.all([
+      adminClient.from("profiles").select("id, credits, created_at").in("id", chunk),
+      adminClient
+        .from("user_subscriptions")
+        .select(
+          "user_id, plan_id, status, created_at, stripe_customer_id, subscription_plans(display_name)"
+        )
+        .in("user_id", chunk)
+        .order("created_at", { ascending: false }),
+      adminClient
+        .from("user_admin_state")
+        .select("user_id, status, last_activity_at")
+        .in("user_id", chunk),
+      adminClient
+        .from("user_credit_purchases")
+        .select("user_id, credits_remaining")
+        .in("user_id", chunk)
+        .gt("credits_remaining", 0),
+    ]);
+
+    if (profilesRes.error) throw profilesRes.error;
+    if (subscriptionsRes.error) throw subscriptionsRes.error;
+    if (adminStateRes.error) throw adminStateRes.error;
+    if (purchasesRes.error) throw purchasesRes.error;
+
+    profileRows.push(
+      ...(((profilesRes.data as Array<{
+        id: string;
+        credits: number | null;
+        created_at: string | null;
+      }> | null) ?? []) as Array<{
+        id: string;
+        credits: number | null;
+        created_at: string | null;
+      }>)
+    );
+
+    subscriptionRows.push(
+      ...(((subscriptionsRes.data as Array<{
+        user_id: string;
+        plan_id: string | null;
+        status: string | null;
+        stripe_customer_id: string | null;
+        subscription_plans:
+          | { display_name: string | null }
+          | Array<{ display_name: string | null }>
+          | null;
+      }> | null) ?? []) as Array<{
+        user_id: string;
+        plan_id: string | null;
+        status: string | null;
+        stripe_customer_id: string | null;
+        subscription_plans:
+          | { display_name: string | null }
+          | Array<{ display_name: string | null }>
+          | null;
+      }>)
+    );
+
+    adminStateRows.push(
+      ...(((adminStateRes.data as Array<{
+        user_id: string;
+        status: string | null;
+        last_activity_at: string | null;
+      }> | null) ?? []) as Array<{
+        user_id: string;
+        status: string | null;
+        last_activity_at: string | null;
+      }>)
+    );
+
+    purchaseRows.push(
+      ...(((purchasesRes.data as Array<{
+        user_id: string;
+        credits_remaining: number | null;
+      }> | null) ?? []) as Array<{
+        user_id: string;
+        credits_remaining: number | null;
+      }>)
+    );
+  }
 
   const profileMap = new Map<string, { credits: number; created_at: string | null }>();
-  for (const row of (profilesRes.data as Array<{
-    id: string;
-    credits: number | null;
-    created_at: string | null;
-  }> | null) ?? []) {
+  for (const row of profileRows) {
     profileMap.set(row.id, {
       credits: toNumber(row.credits),
       created_at: row.created_at ?? null,
@@ -240,13 +369,7 @@ export const getAdminUsersPage = async (input: {
       stripe_customer_id: string | null;
     }
   >();
-  for (const row of (subscriptionsRes.data as Array<{
-    user_id: string;
-    plan_id: string | null;
-    status: string | null;
-    stripe_customer_id: string | null;
-    subscription_plans: { display_name: string | null } | Array<{ display_name: string | null }> | null;
-  }> | null) ?? []) {
+  for (const row of subscriptionRows) {
     if (latestSubscriptionMap.has(row.user_id)) {
       continue;
     }
@@ -262,11 +385,7 @@ export const getAdminUsersPage = async (input: {
   }
 
   const adminStateMap = new Map<string, { status: string | null; last_activity_at: string | null }>();
-  for (const row of (adminStateRes.data as Array<{
-    user_id: string;
-    status: string | null;
-    last_activity_at: string | null;
-  }> | null) ?? []) {
+  for (const row of adminStateRows) {
     adminStateMap.set(row.user_id, {
       status: row.status ?? null,
       last_activity_at: row.last_activity_at ?? null,
@@ -274,15 +393,14 @@ export const getAdminUsersPage = async (input: {
   }
 
   const purchaseCreditsMap = new Map<string, number>();
-  for (const row of (purchasesRes.data as Array<{ user_id: string; credits_remaining: number | null }> | null) ??
-    []) {
+  for (const row of purchaseRows) {
     purchaseCreditsMap.set(
       row.user_id,
       (purchaseCreditsMap.get(row.user_id) ?? 0) + toNumber(row.credits_remaining)
     );
   }
 
-  const rows = users
+  const rows = baseUsers
     .map((user) => {
       const profile = profileMap.get(user.id);
       const sub = latestSubscriptionMap.get(user.id);
@@ -290,7 +408,7 @@ export const getAdminUsersPage = async (input: {
       const purchasedCredits = purchaseCreditsMap.get(user.id) ?? 0;
       const profileCredits = profile?.credits ?? 0;
       const totalCredits = profileCredits + purchasedCredits;
-      const userStatus = adminState?.status ?? "pending";
+      const userStatus = adminState?.status ?? "active";
 
       return {
         id: user.id,
@@ -314,11 +432,12 @@ export const getAdminUsersPage = async (input: {
 
       if (planFilter.length > 0) {
         const normalizedPlan = (row.plan ?? "").toLowerCase();
+        const normalizedPlanDisplay = (row.plan_display ?? "").toLowerCase().replace(/\s+/g, "_");
         if (planFilter === "free") {
-          if (normalizedPlan.length > 0) {
+          if (normalizedPlan.length > 0 || normalizedPlanDisplay.length > 0) {
             return false;
           }
-        } else if (normalizedPlan !== planFilter) {
+        } else if (normalizedPlan !== planFilter && normalizedPlanDisplay !== planFilter) {
           return false;
         }
       }
@@ -332,11 +451,17 @@ export const getAdminUsersPage = async (input: {
       return true;
     });
 
+  const offset = (page - 1) * perPage;
+  const pagedRows = rows.slice(offset, offset + perPage);
+
   return {
     page,
     per_page: perPage,
-    total_from_auth_api: authData?.total ?? null,
-    rows,
+    include_e2e: includeE2E,
+    total_from_auth_api: totalFromAuthApi,
+    total_after_e2e_filter: baseUsers.length,
+    total_filtered: rows.length,
+    rows: pagedRows,
   };
 };
 

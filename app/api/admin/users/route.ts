@@ -15,6 +15,22 @@ const parsePositiveInt = (value: string | null, fallback: number) => {
   return parsed;
 };
 
+const parseBoolean = (value: string | null, fallback: boolean) => {
+  if (!value) {
+    return fallback;
+  }
+
+  const normalized = value.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) {
+    return true;
+  }
+  if (["0", "false", "no", "off"].includes(normalized)) {
+    return false;
+  }
+
+  return fallback;
+};
+
 export async function GET(request: Request) {
   try {
     const guard = await requireAdminFromSessionCookie(request);
@@ -28,6 +44,7 @@ export async function GET(request: Request) {
     const status = url.searchParams.get("status") ?? "";
     const page = parsePositiveInt(url.searchParams.get("page"), 1);
     const perPage = parsePositiveInt(url.searchParams.get("per_page"), 20);
+    const includeE2E = parseBoolean(url.searchParams.get("include_e2e"), true);
 
     const data = await getAdminUsersPage({
       search,
@@ -35,6 +52,7 @@ export async function GET(request: Request) {
       status,
       page,
       perPage,
+      includeE2E,
     });
 
     return NextResponse.json(data);
@@ -43,4 +61,3 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
-

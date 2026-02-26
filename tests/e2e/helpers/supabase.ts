@@ -116,18 +116,42 @@ export const findUserIdByEmail = async (email: string): Promise<string | null> =
 };
 
 export const signInWithPassword = async (email: string, password: string) => {
-  const { data, error } = await anonClient.auth.signInWithPassword({
+  const anonResult = await anonClient.auth.signInWithPassword({
     email,
     password,
   });
 
-  if (error || !data.session?.access_token) {
-    throw new Error(error?.message ?? "Failed to sign in test user.");
+  if (!anonResult.error && anonResult.data.session?.access_token) {
+    return {
+      accessToken: anonResult.data.session.access_token,
+      userId: anonResult.data.user?.id ?? null,
+    };
+  }
+
+  // In hardened environments (Captcha enabled on Auth), anon password sign-in
+  // can be rejected for automated E2E calls. For tests only, fall back to
+  // service-role client to mint a regular user session token.
+  const serviceAuthClient = createClient(
+    e2eEnv.supabaseUrl,
+    e2eEnv.supabaseServiceRoleKey,
+    sharedAuthConfig
+  );
+  const serviceResult = await serviceAuthClient.auth.signInWithPassword({
+    email,
+    password,
+  });
+
+  if (serviceResult.error || !serviceResult.data.session?.access_token) {
+    throw new Error(
+      serviceResult.error?.message ??
+        anonResult.error?.message ??
+        "Failed to sign in test user."
+    );
   }
 
   return {
-    accessToken: data.session.access_token,
-    userId: data.user?.id ?? null,
+    accessToken: serviceResult.data.session.access_token,
+    userId: serviceResult.data.user?.id ?? null,
   };
 };
 

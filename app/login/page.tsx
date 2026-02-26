@@ -5,6 +5,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import OAuthProviderButton from "@/components/oauth-provider-button";
+import TurnstileWidget from "@/components/turnstile-widget";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -13,6 +14,10 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetSignal, setCaptchaResetSignal] = useState(0);
+  const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ?? "";
+  const captchaRequired = turnstileSiteKey.length > 0;
 
   const logSecurityEvent = async (input: {
     eventType: "login_success" | "login_failed";
@@ -96,9 +101,24 @@ export default function LoginPage() {
     setLoading(true);
     setErrorMessage("");
 
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (captchaRequired && !captchaToken) {
+      setErrorMessage("Please complete the captcha challenge.");
+      setLoading(false);
+      return;
+    }
+
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+      options: {
+        captchaToken: captchaToken ?? undefined,
+      },
+    });
 
     if (error) {
+      if (captchaRequired) {
+        setCaptchaResetSignal((current) => current + 1);
+      }
       void logSecurityEvent({
         eventType: "login_failed",
         metadata: {
@@ -246,6 +266,13 @@ export default function LoginPage() {
                 className="input-base w-full rounded-xl px-4 py-3 text-sm transition"
               />
             </div>
+
+            <TurnstileWidget
+              siteKey={turnstileSiteKey}
+              onTokenChange={setCaptchaToken}
+              onError={setErrorMessage}
+              resetSignal={captchaResetSignal}
+            />
 
             <button
               type="submit"

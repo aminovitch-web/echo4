@@ -18,7 +18,10 @@ type UserListRow = {
 type UsersResponse = {
   page?: number;
   per_page?: number;
+  include_e2e?: boolean;
   total_from_auth_api?: number | null;
+  total_after_e2e_filter?: number | null;
+  total_filtered?: number | null;
   rows?: UserListRow[];
   error?: string;
 };
@@ -27,12 +30,14 @@ type Filters = {
   search: string;
   plan: string;
   status: string;
+  includeE2E: boolean;
 };
 
 const INITIAL_FILTERS: Filters = {
   search: "",
   plan: "",
   status: "",
+  includeE2E: false,
 };
 
 const formatDate = (value: string | null) => {
@@ -55,8 +60,15 @@ export default function AdminUsersPage() {
   const [error, setError] = useState("");
   const [rows, setRows] = useState<UserListRow[]>([]);
   const [totalFromAuthApi, setTotalFromAuthApi] = useState<number | null>(null);
+  const [totalAfterE2EFilter, setTotalAfterE2EFilter] = useState<number | null>(null);
+  const [totalFiltered, setTotalFiltered] = useState<number | null>(null);
 
-  const hasNextPage = useMemo(() => rows.length >= perPage, [perPage, rows.length]);
+  const hasNextPage = useMemo(() => {
+    if (typeof totalFiltered === "number") {
+      return page * perPage < totalFiltered;
+    }
+    return rows.length >= perPage;
+  }, [page, perPage, rows.length, totalFiltered]);
 
   const load = async () => {
     setLoading(true);
@@ -73,6 +85,7 @@ export default function AdminUsersPage() {
       if (appliedFilters.status.trim()) {
         params.set("status", appliedFilters.status.trim());
       }
+      params.set("include_e2e", appliedFilters.includeE2E ? "true" : "false");
       params.set("page", String(page));
       params.set("per_page", String(perPage));
 
@@ -85,6 +98,12 @@ export default function AdminUsersPage() {
       setRows(Array.isArray(payload.rows) ? payload.rows : []);
       setTotalFromAuthApi(
         typeof payload.total_from_auth_api === "number" ? payload.total_from_auth_api : null
+      );
+      setTotalAfterE2EFilter(
+        typeof payload.total_after_e2e_filter === "number" ? payload.total_after_e2e_filter : null
+      );
+      setTotalFiltered(
+        typeof payload.total_filtered === "number" ? payload.total_filtered : null
       );
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Failed to load users.");
@@ -105,6 +124,7 @@ export default function AdminUsersPage() {
       search: filters.search.trim(),
       plan: filters.plan.trim(),
       status: filters.status.trim(),
+      includeE2E: filters.includeE2E,
     });
   };
 
@@ -120,7 +140,7 @@ export default function AdminUsersPage() {
 
       <form
         onSubmit={onSubmitFilters}
-        className="grid gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-3 sm:grid-cols-2 xl:grid-cols-5"
+        className="grid gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-3 sm:grid-cols-2 xl:grid-cols-6"
       >
         <input
           value={filters.search}
@@ -182,6 +202,21 @@ export default function AdminUsersPage() {
           <option value="50">50 / page</option>
           <option value="100">100 / page</option>
         </select>
+
+        <label className="flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/60 px-3 py-2 text-sm text-slate-300">
+          <input
+            type="checkbox"
+            checked={filters.includeE2E}
+            onChange={(event) =>
+              setFilters((current) => ({
+                ...current,
+                includeE2E: event.target.checked,
+              }))
+            }
+            className="h-4 w-4 accent-emerald-400"
+          />
+          Include E2E users
+        </label>
 
         <button
           type="submit"
@@ -255,6 +290,10 @@ export default function AdminUsersPage() {
       <footer className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-3">
         <p className="text-xs text-slate-400">
           Page {page}
+          {typeof totalAfterE2EFilter === "number"
+            ? ` | users after E2E filter: ${totalAfterE2EFilter}`
+            : ""}
+          {typeof totalFiltered === "number" ? ` | filtered users: ${totalFiltered}` : ""}
           {typeof totalFromAuthApi === "number" ? ` | total users in auth: ${totalFromAuthApi}` : ""}
         </p>
         <div className="flex items-center gap-2">

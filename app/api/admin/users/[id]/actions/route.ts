@@ -4,6 +4,7 @@ import {
   logSecurityEvent,
   requireAdminFromSessionCookie,
 } from "@/lib/server/admin";
+import { enforceApiRateLimit } from "@/lib/server/api-rate-limit";
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
 
 export const runtime = "nodejs";
@@ -201,6 +202,19 @@ export async function POST(
     const guard = await requireAdminFromSessionCookie(request);
     if (!guard.ok) {
       return guard.response;
+    }
+
+    const rateLimitResponse = await enforceApiRateLimit({
+      request,
+      scope: "admin.user_actions",
+      userId: guard.userId,
+      userLimit: 40,
+      ipLimit: 100,
+      windowSeconds: 60,
+      errorMessage: "Too many admin user actions. Try again shortly.",
+    });
+    if (rateLimitResponse) {
+      return rateLimitResponse;
     }
 
     const { id } = await context.params;

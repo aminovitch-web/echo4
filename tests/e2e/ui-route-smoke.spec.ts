@@ -8,6 +8,9 @@ import {
   ensureAdminRole,
 } from "./helpers/supabase";
 
+const captchaEnabled = (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "").trim().length > 0;
+const runUiAuthWithCaptcha = process.env.E2E_RUN_UI_AUTH_WITH_CAPTCHA === "true";
+
 test.describe("UI route smoke coverage", () => {
   test.skip(!e2eEnv.allowMutation, mutationSkipReason);
   test.describe.configure({ mode: "serial" });
@@ -47,6 +50,11 @@ test.describe("UI route smoke coverage", () => {
   });
 
   test("authenticated user routes resolve to chat surface", async ({ page }) => {
+    test.skip(
+      captchaEnabled && !runUiAuthWithCaptcha,
+      "Turnstile CAPTCHA is enabled. UI login flow is skipped by default in E2E."
+    );
+
     const user = await createConfirmedUser({
       email: buildRandomEmail("e2e-ui-user"),
       password: buildRandomPassword(),
@@ -75,6 +83,11 @@ test.describe("UI route smoke coverage", () => {
   });
 
   test("admin UI routes load with active admin session", async ({ page }) => {
+    test.skip(
+      captchaEnabled && !runUiAuthWithCaptcha,
+      "Turnstile CAPTCHA is enabled. UI login flow is skipped by default in E2E."
+    );
+
     const adminUser = await createConfirmedUser({
       email: buildRandomEmail("e2e-ui-admin"),
       password: buildRandomPassword(),

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
 import { ensureUserBootstrap } from "@/lib/server/billing";
+import { enforceApiRateLimit } from "@/lib/server/api-rate-limit";
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
 import { getStripeClient } from "@/lib/server/stripe";
 
@@ -92,6 +93,19 @@ export async function POST(request: Request) {
 
     if (!user) {
       return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+    }
+
+    const rateLimitResponse = await enforceApiRateLimit({
+      request,
+      scope: "billing.credits_checkout",
+      userId: user.id,
+      userLimit: 8,
+      ipLimit: 40,
+      windowSeconds: 60,
+      errorMessage: "Too many credit checkout attempts. Try again shortly.",
+    });
+    if (rateLimitResponse) {
+      return rateLimitResponse;
     }
 
     let body: CheckoutBody;

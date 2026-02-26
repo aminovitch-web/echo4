@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
+import { enforceApiRateLimit } from "@/lib/server/api-rate-limit";
 import { getStripeClient } from "@/lib/server/stripe";
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
 
@@ -105,6 +106,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
     }
 
+    const rateLimitResponse = await enforceApiRateLimit({
+      request,
+      scope: "billing.portal",
+      userId: user.id,
+      userLimit: 12,
+      ipLimit: 60,
+      windowSeconds: 60,
+      errorMessage: "Too many billing portal attempts. Try again shortly.",
+    });
+    if (rateLimitResponse) {
+      return rateLimitResponse;
+    }
+
     const stripeCustomerId = await getLatestStripeCustomerId(user.id);
     if (!stripeCustomerId) {
       return NextResponse.json(
@@ -147,4 +161,3 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
-

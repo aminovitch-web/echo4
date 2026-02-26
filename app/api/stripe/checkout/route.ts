@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import Stripe from "stripe";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
-import { ensureUserBootstrap } from "@/lib/server/billing";
+import { enforceApiRateLimit } from "@/lib/server/api-rate-limit";
+import {
+  ACTIVE_SUBSCRIPTION_STATUSES,
+  ensureUserBootstrap,
+} from "@/lib/server/billing";
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
 import { getStripeClient } from "@/lib/server/stripe";
 
@@ -97,6 +101,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
     }
 
+    const rateLimitResponse = await enforceApiRateLimit({
+      request,
+      scope: "billing.subscription_checkout",
+      userId: user.id,
+      userLimit: 6,
+      ipLimit: 30,
+      windowSeconds: 60,
+      errorMessage: "Too many subscription checkout attempts. Try again shortly.",
+    });
+    if (rateLimitResponse) {
+      return rateLimitResponse;
+    }
+
     let body: CheckoutBody;
 
     try {
@@ -141,7 +158,7 @@ export async function POST(request: Request) {
       .from("user_subscriptions")
       .select("plan_id, status")
       .eq("user_id", user.id)
-      .in("status", ["trialing", "active", "past_due"])
+      .in("status", [...ACTIVE_SUBSCRIPTION_STATUSES])
       .order("current_period_end", { ascending: false, nullsFirst: false })
       .limit(1)
       .maybeSingle();
@@ -155,10 +172,14 @@ export async function POST(request: Request) {
 
     if (activeSubscription?.plan_id) {
       const samePlan = activeSubscription.plan_id === plan.id;
+      const normalizedStatus = (activeSubscription.status ?? "").toLowerCase();
+      const isPastDue = normalizedStatus === "past_due";
       return NextResponse.json(
         {
           error: samePlan
-            ? "You already have this active plan."
+            ? isPastDue
+              ? "You already have this plan, but payment is pending. Update your payment method in Billing."
+              : "You already have this active plan. If credits are exhausted, buy a credit pack or wait for renewal."
             : "You already have an active plan. Use upgrade or downgrade flow instead.",
           active_plan_id: activeSubscription.plan_id,
           active_plan_status: activeSubscription.status ?? null,

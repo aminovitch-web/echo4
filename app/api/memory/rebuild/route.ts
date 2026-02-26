@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isMissingRelationError, rebuildGlobalMemoryProfile } from "@/lib/server/chat-memory";
+import { enforceApiRateLimit } from "@/lib/server/api-rate-limit";
 import { getAuthenticatedUserDbClient } from "@/lib/server/request-db";
 
 export const runtime = "nodejs";
@@ -13,6 +14,19 @@ export async function POST(request: Request) {
 
     if (!context) {
       return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+    }
+
+    const rateLimitResponse = await enforceApiRateLimit({
+      request,
+      scope: "memory.rebuild",
+      userId: context.user.id,
+      userLimit: 4,
+      ipLimit: 20,
+      windowSeconds: 60,
+      errorMessage: "Too many memory rebuild attempts. Try again shortly.",
+    });
+    if (rateLimitResponse) {
+      return rateLimitResponse;
     }
 
     await rebuildGlobalMemoryProfile({

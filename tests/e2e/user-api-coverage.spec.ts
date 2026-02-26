@@ -91,6 +91,25 @@ test.describe("User API full-surface coverage", () => {
     const ledgerPayload = (await ledgerRes.json()) as { entries?: unknown[] };
     expect(Array.isArray(ledgerPayload.entries)).toBeTruthy();
 
+    const usageAnalyticsRes = await request.get("/api/billing/usage-analytics?preset=30d", {
+      headers: authHeaders(accessToken),
+    });
+    expect(usageAnalyticsRes.ok()).toBeTruthy();
+    const usageAnalyticsPayload = (await usageAnalyticsRes.json()) as {
+      series?: unknown[];
+      kpis?: Record<string, unknown>;
+    };
+    expect(Array.isArray(usageAnalyticsPayload.series)).toBeTruthy();
+    expect(typeof usageAnalyticsPayload.kpis).toBe("object");
+
+    const missingInvoicePdfRes = await request.get(
+      `/api/billing/invoices/${randomUUID()}/pdf`,
+      {
+        headers: authHeaders(accessToken),
+      }
+    );
+    expect(missingInvoicePdfRes.status()).toBe(404);
+
     const subscriptionStateRes = await request.get("/api/stripe/subscription", {
       headers: authHeaders(accessToken),
     });

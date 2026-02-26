@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { applyPlanMonthlyCredits, grantCreditPackPurchase } from "@/lib/server/billing";
+import { enforceApiRateLimit } from "@/lib/server/api-rate-limit";
 import {
   logAdminAction,
   requireAdminFromSessionCookie,
@@ -63,6 +64,19 @@ export async function POST(request: Request) {
     });
     if (!guard.ok) {
       return guard.response;
+    }
+
+    const rateLimitResponse = await enforceApiRateLimit({
+      request,
+      scope: "admin.system_tools",
+      userId: guard.userId,
+      userLimit: 20,
+      ipLimit: 80,
+      windowSeconds: 60,
+      errorMessage: "Too many system tool actions. Try again shortly.",
+    });
+    if (rateLimitResponse) {
+      return rateLimitResponse;
     }
 
     let body: Body;

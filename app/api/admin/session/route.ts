@@ -7,12 +7,24 @@ import {
   requireAdminFromSessionCookie,
   setAdminSessionCookie,
 } from "@/lib/server/admin";
+import { enforceApiRateLimit } from "@/lib/server/api-rate-limit";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   try {
+    const preAuthRateLimitResponse = await enforceApiRateLimit({
+      request,
+      scope: "admin.session.login",
+      ipLimit: 30,
+      windowSeconds: 60,
+      errorMessage: "Too many admin login attempts. Try again shortly.",
+    });
+    if (preAuthRateLimitResponse) {
+      return preAuthRateLimitResponse;
+    }
+
     const guard = await requireAdminFromBearer(request);
     if (!guard.ok) {
       const { user } = await getAuthenticatedUserFromRequest(request);
@@ -84,6 +96,17 @@ export async function GET(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const rateLimitResponse = await enforceApiRateLimit({
+    request,
+    scope: "admin.session.logout",
+    ipLimit: 60,
+    windowSeconds: 60,
+    errorMessage: "Too many admin logout attempts. Try again shortly.",
+  });
+  if (rateLimitResponse) {
+    return rateLimitResponse;
+  }
+
   const guard = await requireAdminFromSessionCookie(request).catch(() => null);
   if (guard && guard.ok) {
     void logAdminAction({

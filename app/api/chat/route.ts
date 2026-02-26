@@ -636,6 +636,19 @@ export async function POST(request: Request) {
       {
         error: "Upgrade to continue using GPT-4.",
         paywall: true,
+        reason: accessDecision.reason,
+        active_plan: accessDecision.activePlan
+          ? {
+              id: accessDecision.activePlan.planId,
+              display_name: accessDecision.activePlan.displayName,
+              status: accessDecision.activePlan.status,
+              current_period_start: accessDecision.activePlan.currentPeriodStart,
+              current_period_end: accessDecision.activePlan.currentPeriodEnd,
+              monthly_credits: accessDecision.activePlan.monthlyCredits,
+              price_cents: accessDecision.activePlan.priceCents,
+              currency: accessDecision.activePlan.currency,
+            }
+          : null,
         trial_messages_limit: FREE_TRIAL_MESSAGE_LIMIT,
         trial_messages_used: accessDecision.trialMessagesUsed,
         trial_messages_remaining: accessDecision.trialMessagesRemaining,
@@ -703,6 +716,19 @@ export async function POST(request: Request) {
             ? "Free trial exhausted."
             : "No credits remaining for this billing period.",
           paywall: true,
+          reason: isTrial ? "trial_exhausted" : "subscription_credits_exhausted",
+          active_plan: accessDecision.activePlan
+            ? {
+                id: accessDecision.activePlan.planId,
+                display_name: accessDecision.activePlan.displayName,
+                status: accessDecision.activePlan.status,
+                current_period_start: accessDecision.activePlan.currentPeriodStart,
+                current_period_end: accessDecision.activePlan.currentPeriodEnd,
+                monthly_credits: accessDecision.activePlan.monthlyCredits,
+                price_cents: accessDecision.activePlan.priceCents,
+                currency: accessDecision.activePlan.currency,
+              }
+            : null,
           credits_remaining: 0,
           ...(isTrial
             ? {

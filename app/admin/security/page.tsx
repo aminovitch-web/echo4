@@ -15,6 +15,7 @@ type SecurityEventRow = {
 type SecurityResponse = {
   page?: number;
   per_page?: number;
+  include_e2e?: boolean;
   rows?: SecurityEventRow[];
   error?: string;
 };
@@ -26,6 +27,25 @@ const formatDate = (value: string | null) => {
   return parsed.toLocaleString();
 };
 
+const formatIp = (value: string | null) => {
+  if (!value || value.trim().length === 0) {
+    return "-";
+  }
+
+  const raw = value.trim();
+
+  if (raw === "::1") {
+    return "127.0.0.1 (localhost)";
+  }
+
+  const ipv4Mapped = raw.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i);
+  if (ipv4Mapped?.[1]) {
+    return ipv4Mapped[1];
+  }
+
+  return raw;
+};
+
 const prettyJson = (value: unknown) => JSON.stringify(value ?? {}, null, 2);
 
 export default function AdminSecurityPage() {
@@ -35,6 +55,7 @@ export default function AdminSecurityPage() {
     eventType: "",
     dateFrom: "",
     dateTo: "",
+    includeE2E: false,
   });
   const [appliedFilters, setAppliedFilters] = useState(filters);
   const [page, setPage] = useState(1);
@@ -55,6 +76,7 @@ export default function AdminSecurityPage() {
       if (appliedFilters.eventType.trim()) params.set("event_type", appliedFilters.eventType.trim());
       if (appliedFilters.dateFrom.trim()) params.set("date_from", appliedFilters.dateFrom.trim());
       if (appliedFilters.dateTo.trim()) params.set("date_to", appliedFilters.dateTo.trim());
+      params.set("include_e2e", appliedFilters.includeE2E ? "true" : "false");
       params.set("page", String(page));
       params.set("per_page", String(perPage));
 
@@ -94,7 +116,7 @@ export default function AdminSecurityPage() {
 
       <form
         onSubmit={onSubmitFilters}
-        className="grid gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-3 sm:grid-cols-2 xl:grid-cols-6"
+        className="grid gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-3 sm:grid-cols-2 xl:grid-cols-7"
       >
         <input
           value={filters.userId}
@@ -135,6 +157,17 @@ export default function AdminSecurityPage() {
           type="datetime-local"
           className="input-base rounded-xl px-3 py-2 text-sm"
         />
+        <label className="flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/60 px-3 py-2 text-sm text-slate-300">
+          <input
+            type="checkbox"
+            checked={filters.includeE2E}
+            onChange={(event) =>
+              setFilters((current) => ({ ...current, includeE2E: event.target.checked }))
+            }
+            className="h-4 w-4 accent-emerald-400"
+          />
+          Include E2E events
+        </label>
         <button
           type="submit"
           className="rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-3 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25"
@@ -167,7 +200,9 @@ export default function AdminSecurityPage() {
                 <td className="px-3 py-2">{formatDate(row.created_at)}</td>
                 <td className="px-3 py-2">{row.event_type ?? "-"}</td>
                 <td className="px-3 py-2 break-all">{row.user_id ?? "-"}</td>
-                <td className="px-3 py-2">{row.ip_address ?? "-"}</td>
+                <td className="px-3 py-2" title={row.ip_address ?? ""}>
+                  {formatIp(row.ip_address)}
+                </td>
                 <td className="px-3 py-2 max-w-[260px] truncate" title={row.user_agent ?? ""}>
                   {row.user_agent ?? "-"}
                 </td>
@@ -184,7 +219,11 @@ export default function AdminSecurityPage() {
             {rows.length === 0 ? (
               <tr>
                 <td colSpan={6} className="px-3 py-4 text-center text-slate-500">
-                  {loading ? "Loading security logs..." : "No security events found."}
+                  {loading
+                    ? "Loading security logs..."
+                    : appliedFilters.includeE2E
+                    ? "No security events found."
+                    : "No non-E2E security events found. Enable 'Include E2E events' to view automated test activity."}
                 </td>
               </tr>
             ) : null}
@@ -193,7 +232,10 @@ export default function AdminSecurityPage() {
       </section>
 
       <footer className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-3">
-        <p className="text-xs text-slate-400">Page {page}</p>
+        <p className="text-xs text-slate-400">
+          Page {page}
+          {!appliedFilters.includeE2E ? " | E2E events hidden" : " | E2E events visible"}
+        </p>
         <div className="flex items-center gap-2">
           <select
             value={String(perPage)}

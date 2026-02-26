@@ -29,6 +29,13 @@ type CreditPackPurchaseRow = {
   created_at: string | null;
 };
 
+type DirectConsumableCreditPackRow = {
+  id: string;
+  credits_remaining: number | null;
+  expires_at: string | null;
+  created_at: string | null;
+};
+
 type SubscriptionPlanRelation = {
   id: string | null;
   display_name: string | null;
@@ -533,6 +540,100 @@ const consumeProfileCreditsOnly = async (userId: string, amount = 1): Promise<nu
   throw new Error("Failed to consume profile credits due to concurrent updates.");
 };
 
+const consumeDirectOneCreditFromPacksOrProfile = async (
+  userId: string
+): Promise<number | null> => {
+  const adminClient = getSupabaseAdminClient();
+  const nowMs = Date.now();
+  const MAX_RETRIES = 12;
+
+  for (let attempt = 0; attempt < MAX_RETRIES; attempt += 1) {
+    const { data: purchaseRows, error: purchasesError } = await adminClient
+      .from("user_credit_purchases")
+      .select("id, credits_remaining, expires_at, created_at")
+      .eq("user_id", userId)
+      .gt("credits_remaining", 0)
+      .order("expires_at", { ascending: true, nullsFirst: false })
+      .order("created_at", { ascending: true })
+      .limit(200);
+
+    if (purchasesError) {
+      if (!isMissingRelationError(purchasesError)) {
+        throw purchasesError;
+      }
+    } else {
+      const eligiblePacks = ((purchaseRows as DirectConsumableCreditPackRow[] | null) ?? []).filter(
+        (row) => {
+          const remaining = normalizeNonNegativeCount(row.credits_remaining);
+          if (remaining <= 0) {
+            return false;
+          }
+
+          const expiresAtMs =
+            typeof row.expires_at === "string" ? Date.parse(row.expires_at) : Number.NaN;
+          if (Number.isFinite(expiresAtMs) && expiresAtMs <= nowMs) {
+            return false;
+          }
+
+          return true;
+        }
+      );
+
+      const candidate = eligiblePacks[0] ?? null;
+      if (candidate) {
+        const currentRemaining = normalizeNonNegativeCount(candidate.credits_remaining);
+        if (currentRemaining > 0) {
+          const nextRemaining = currentRemaining - 1;
+          const { data: updatedRows, error: updateError } = await adminClient
+            .from("user_credit_purchases")
+            .update({ credits_remaining: nextRemaining })
+            .eq("id", candidate.id)
+            .eq("credits_remaining", currentRemaining)
+            .select("id")
+            .limit(1);
+
+          if (updateError) {
+            throw updateError;
+          }
+
+          if (Array.isArray(updatedRows) && updatedRows.length > 0) {
+            return getUserCredits(userId);
+          }
+
+          continue;
+        }
+      }
+    }
+
+    const profileRemaining = await consumeProfileCreditsOnly(userId, 1);
+    if (profileRemaining === null) {
+      return null;
+    }
+
+    return getUserCredits(userId);
+  }
+
+  throw new Error("Failed to consume credits directly due to concurrent updates.");
+};
+
+const consumeDirectCreditsFallback = async (
+  userId: string,
+  amount: number
+): Promise<number | null> => {
+  if (!Number.isInteger(amount) || amount <= 0) {
+    throw new Error("Credit amount must be a positive integer.");
+  }
+
+  for (let index = 0; index < amount; index += 1) {
+    const remaining = await consumeDirectOneCreditFromPacksOrProfile(userId);
+    if (remaining === null) {
+      return null;
+    }
+  }
+
+  return getUserCredits(userId);
+};
+
 const consumeSubscriptionCreditLegacy = async (
   userId: string,
   amount: number
@@ -546,11 +647,11 @@ const consumeSubscriptionCreditLegacy = async (
 
   if (error) {
     if (isMissingRelationError(error)) {
-      return consumeProfileCreditsOnly(userId, amount);
+      return consumeDirectCreditsFallback(userId, amount);
     }
     const message = (error.message ?? "").toLowerCase();
     if (message.includes("function") && message.includes("does not exist")) {
-      return consumeProfileCreditsOnly(userId, amount);
+      return consumeDirectCreditsFallback(userId, amount);
     }
     throw error;
   }
@@ -577,6 +678,7 @@ export const consumeSubscriptionCredit = async (
 
   await ensureUserBootstrap(userId, null);
   const adminClient = getSupabaseAdminClient();
+  const creditsBeforeAuditedAttempt = await getUserCredits(userId);
   const ledgerContext = resolveCreditLedgerContext(context, {
     operation: "credit_debit",
     reason: "usage_debit",
@@ -602,11 +704,50 @@ export const consumeSubscriptionCredit = async (
       ? ((auditedData[0] as ConsumeCreditsRpcRow | undefined) ?? null)
       : ((auditedData as ConsumeCreditsRpcRow | null) ?? null);
 
-    if (!row || row.allowed !== true) {
+    if (row && row.allowed !== true) {
       return null;
     }
 
-    return normalizeNonNegativeCount(row.credits_remaining);
+    if (row && row.allowed === true) {
+      return normalizeNonNegativeCount(row.credits_remaining);
+    }
+
+    // Defensive fallback for buggy RPC implementations that mutate credits but return [].
+    const creditsAfterAuditedAttempt = await getUserCredits(userId);
+    if (creditsAfterAuditedAttempt < creditsBeforeAuditedAttempt) {
+      return creditsAfterAuditedAttempt;
+    }
+
+    if (creditsBeforeAuditedAttempt < amount) {
+      return null;
+    }
+
+    const remainingFromDirectFallback = await consumeDirectCreditsFallback(userId, amount);
+    if (remainingFromDirectFallback === null) {
+      return null;
+    }
+
+    const creditsAfter = normalizeNonNegativeCount(remainingFromDirectFallback);
+    const creditsBefore = creditsAfter + amount;
+
+    await maybeInsertCreditLedgerEntry({
+      userId,
+      operation: ledgerContext.operation,
+      reason: ledgerContext.reason,
+      source: ledgerContext.source,
+      creditsDelta: -amount,
+      balanceBefore: creditsBefore,
+      balanceAfter: creditsAfter,
+      stripeEventId: ledgerContext.stripeEventId,
+      stripeReference: ledgerContext.stripeReference,
+      metadata: {
+        rpc_fallback: "consume_user_credits_fifo_audited_empty_result",
+        ...ledgerContext.metadata,
+      },
+      strict: ledgerContext.strict,
+    });
+
+    return creditsAfter;
   }
 
   if (!isMissingRpcFunctionError(auditedError, "consume_user_credits_fifo_audited")) {

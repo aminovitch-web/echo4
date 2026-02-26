@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { logAdminAction, requireAdminFromSessionCookie } from "@/lib/server/admin";
+import { enforceApiRateLimit } from "@/lib/server/api-rate-limit";
 import { getSystemSettings, upsertSystemSettings } from "@/lib/server/system-settings";
 
 export const runtime = "nodejs";
@@ -76,6 +77,19 @@ export async function PUT(request: Request) {
     });
     if (!guard.ok) {
       return guard.response;
+    }
+
+    const rateLimitResponse = await enforceApiRateLimit({
+      request,
+      scope: "admin.system_settings.update",
+      userId: guard.userId,
+      userLimit: 12,
+      ipLimit: 40,
+      windowSeconds: 60,
+      errorMessage: "Too many system settings updates. Try again shortly.",
+    });
+    if (rateLimitResponse) {
+      return rateLimitResponse;
     }
 
     let body: Body;

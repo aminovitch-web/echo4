@@ -8,8 +8,15 @@ import {
   findUserIdByEmail,
 } from "./helpers/supabase";
 
+const captchaEnabled = (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "").trim().length > 0;
+const runUiAuthWithCaptcha = process.env.E2E_RUN_UI_AUTH_WITH_CAPTCHA === "true";
+
 test.describe("Critical auth flows", () => {
   test.skip(!e2eEnv.allowMutation, mutationSkipReason);
+  test.skip(
+    captchaEnabled && !runUiAuthWithCaptcha,
+    "Turnstile CAPTCHA is enabled. UI auth E2E is disabled by default in this mode. Set E2E_RUN_UI_AUTH_WITH_CAPTCHA=true to run these tests."
+  );
   test.describe.configure({ mode: "serial" });
 
   const cleanupUserIds = new Set<string>();

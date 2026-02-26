@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
+import { enforceApiRateLimit } from "@/lib/server/api-rate-limit";
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
 import { getStripeClient } from "@/lib/server/stripe";
 import { safeLogSystemEvent } from "@/lib/server/admin-observability";
@@ -33,6 +34,19 @@ export async function POST(request: Request) {
 
     if (!user) {
       return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+    }
+
+    const rateLimitResponse = await enforceApiRateLimit({
+      request,
+      scope: "account.delete",
+      userId: user.id,
+      userLimit: 2,
+      ipLimit: 8,
+      windowSeconds: 600,
+      errorMessage: "Too many account deletion attempts. Try again later.",
+    });
+    if (rateLimitResponse) {
+      return rateLimitResponse;
     }
 
     let body: DeleteAccountBody;

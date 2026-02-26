@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ClipboardEvent,
   ChangeEvent,
   DragEvent,
   FormEvent,
@@ -14,6 +15,18 @@ import {
 import { createPortal } from "react-dom";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { supabase } from "@/lib/supabase";
 import CreditPacksChooser from "@/components/credit-packs-chooser";
 import PricingSection from "@/components/pricing-section";
@@ -41,6 +54,7 @@ type Conversation = {
   id: string;
   title: string;
   updated_at: string;
+  conversation_type: "chat" | "arena";
   is_pinned: boolean | null;
   pinned_at: string | null;
   project_id: string | null;
@@ -213,6 +227,83 @@ type MemoryProfileResponse = {
   profile_text?: string;
   profile_updated_at?: string | null;
   source_message_count?: number;
+  error?: string;
+};
+
+type AccountSessionEntry = {
+  id: string;
+  created_at: string | null;
+  updated_at: string | null;
+  refreshed_at: string | null;
+  not_after: string | null;
+  ip: string | null;
+  user_agent: string | null;
+  factor_id: string | null;
+  is_current: boolean;
+  is_active: boolean;
+  last_seen_at: string | null;
+  device_label: string;
+};
+
+type AccountSessionsResponse = {
+  available?: boolean;
+  current_session_id?: string | null;
+  sessions?: AccountSessionEntry[];
+  error?: string;
+};
+
+type RevokeAccountSessionsResponse = {
+  ok?: boolean;
+  session_version?: number;
+  auth_table_invalidation_skipped?: boolean;
+  error?: string;
+};
+
+type UsageAnalyticsPreset = "7d" | "30d" | "90d" | "365d" | "custom";
+
+type UsageAnalyticsChartMode = "line" | "bar";
+type UsageAnalyticsViewMode = "credits" | "mixed";
+
+type UsageAnalyticsPoint = {
+  date: string;
+  credits_consumed: number;
+  requests: number;
+  tokens: number;
+};
+
+type UsageAnalyticsKpis = {
+  credits_consumed_total: number;
+  credits_consumed_7d: number;
+  credits_consumed_30d: number;
+  trend_7d_percent: number;
+  trend_30d_percent: number;
+  average_daily_credits: number;
+  requests_total: number;
+  tokens_total: number;
+  avg_tokens_per_request: number;
+  avg_credits_per_request: number;
+};
+
+type UsageAnalyticsMonthToDate = {
+  from: string;
+  to: string;
+  days_elapsed: number;
+  total_days: number;
+  credits_consumed: number;
+  projected_credits: number;
+};
+
+type UsageAnalyticsResponse = {
+  range?: {
+    preset?: string;
+    from?: string;
+    to?: string;
+    days?: number;
+  };
+  kpis?: UsageAnalyticsKpis;
+  month_to_date?: UsageAnalyticsMonthToDate;
+  plan_limit_credits?: number | null;
+  series?: UsageAnalyticsPoint[];
   error?: string;
 };
 
@@ -916,6 +1007,7 @@ const CHAT_MODEL_OPTIONS: ChatModelOption[] = [
 const DEFAULT_CHAT_MODEL: ChatModelId = "gpt-4o-mini";
 const CHAT_MODEL_STORAGE_KEY = "echo4.chat.selected_model";
 const CHAT_THEME_STORAGE_KEY = "echo4.chat.theme";
+const LAST_CHAT_CONVERSATION_STORAGE_KEY = "echo4_last_chat_conversation_id";
 const CHAT_MODEL_ID_SET = new Set<ChatModelId>(
   CHAT_MODEL_OPTIONS.map((option) => option.id)
 );
@@ -986,6 +1078,7 @@ const normalizeConversation = (row: Partial<Conversation>): Conversation => ({
     typeof row.updated_at === "string" && row.updated_at.trim().length > 0
       ? row.updated_at
       : new Date().toISOString(),
+  conversation_type: row.conversation_type === "arena" ? "arena" : "chat",
   is_pinned: Boolean(row.is_pinned),
   pinned_at: typeof row.pinned_at === "string" ? row.pinned_at : null,
   project_id: typeof row.project_id === "string" ? row.project_id : null,
@@ -1117,6 +1210,51 @@ const formatPlanPrice = (
   return `${normalizedCurrency.toUpperCase()} ${amount}`;
 };
 
+const formatUsageChartDay = (value: string) => {
+  const parsedDate = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(parsedDate.getTime())) {
+    return value;
+  }
+
+  return parsedDate.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+};
+
+const formatUsageTrend = (percent: number | null | undefined) => {
+  if (typeof percent !== "number" || Number.isNaN(percent)) {
+    return "0.00%";
+  }
+  const prefix = percent > 0 ? "+" : "";
+  return `${prefix}${percent.toFixed(2)}%`;
+};
+
+const getUsageTrendClass = (percent: number | null | undefined) => {
+  if (typeof percent !== "number" || Number.isNaN(percent) || percent === 0) {
+    return "text-slate-200";
+  }
+  return percent > 0 ? "text-emerald-200" : "text-red-200";
+};
+
+const formatUsageInteger = (value: number | null | undefined) =>
+  new Intl.NumberFormat(undefined, {
+    maximumFractionDigits: 0,
+  }).format(typeof value === "number" && Number.isFinite(value) ? value : 0);
+
+const formatUsageDecimal = (value: number | null | undefined, fractionDigits = 2) => {
+  const safeValue = typeof value === "number" && Number.isFinite(value) ? value : 0;
+  return safeValue.toFixed(fractionDigits);
+};
+
+const getDefaultCustomUsageFrom = () => {
+  const now = new Date();
+  now.setDate(now.getDate() - 29);
+  return now.toISOString().slice(0, 10);
+};
+
+const getDefaultCustomUsageTo = () => new Date().toISOString().slice(0, 10);
+
 const sanitizeFileName = (name: string) =>
   name.replace(/[^a-zA-Z0-9.\-_]/g, "-").replace(/-+/g, "-");
 
@@ -1206,8 +1344,7 @@ export default function ChatPage() {
   const [checkingSession, setCheckingSession] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [conversations, setConversations] = useState<Conversation[]>([]);  const [projects, setProjects] = useState<Project[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [creatingConversation, setCreatingConversation] = useState(false);
@@ -1239,8 +1376,30 @@ export default function ChatPage() {
   const [openingBillingPortal, setOpeningBillingPortal] = useState(false);
   const [billingInvoices, setBillingInvoices] = useState<BillingInvoice[]>([]);
   const [loadingBillingInvoices, setLoadingBillingInvoices] = useState(false);
+  const [downloadingInvoiceId, setDownloadingInvoiceId] = useState<string | null>(null);
   const [creditLedgerEntries, setCreditLedgerEntries] = useState<CreditLedgerEntry[]>([]);
   const [loadingCreditLedger, setLoadingCreditLedger] = useState(false);
+  const [usageAnalyticsPreset, setUsageAnalyticsPreset] = useState<UsageAnalyticsPreset>("30d");
+  const [usageAnalyticsChartMode, setUsageAnalyticsChartMode] =
+    useState<UsageAnalyticsChartMode>("line");
+  const [usageAnalyticsViewMode, setUsageAnalyticsViewMode] =
+    useState<UsageAnalyticsViewMode>("mixed");
+  const [usageAnalyticsCustomFrom, setUsageAnalyticsCustomFrom] = useState(
+    getDefaultCustomUsageFrom
+  );
+  const [usageAnalyticsCustomTo, setUsageAnalyticsCustomTo] = useState(
+    getDefaultCustomUsageTo
+  );
+  const [usageAnalyticsSeries, setUsageAnalyticsSeries] = useState<UsageAnalyticsPoint[]>([]);
+  const [usageAnalyticsKpis, setUsageAnalyticsKpis] = useState<UsageAnalyticsKpis | null>(
+    null
+  );
+  const [usageAnalyticsMonthToDate, setUsageAnalyticsMonthToDate] =
+    useState<UsageAnalyticsMonthToDate | null>(null);
+  const [usageAnalyticsPlanLimitCredits, setUsageAnalyticsPlanLimitCredits] = useState<
+    number | null
+  >(null);
+  const [loadingUsageAnalytics, setLoadingUsageAnalytics] = useState(false);
   const [subscriptionPriceCents, setSubscriptionPriceCents] = useState<number | null>(null);
   const [subscriptionCurrency, setSubscriptionCurrency] = useState<string | null>(null);
   const [subscriptionPeriodStart, setSubscriptionPeriodStart] = useState<string | null>(null);
@@ -1282,6 +1441,10 @@ export default function ChatPage() {
   const [savingManageName, setSavingManageName] = useState(false);
   const [savingManageEmail, setSavingManageEmail] = useState(false);
   const [savingManagePassword, setSavingManagePassword] = useState(false);
+  const [accountSessions, setAccountSessions] = useState<AccountSessionEntry[]>([]);
+  const [loadingAccountSessions, setLoadingAccountSessions] = useState(false);
+  const [revokingAllSessions, setRevokingAllSessions] = useState(false);
+  const [sessionsFeatureAvailable, setSessionsFeatureAvailable] = useState(true);
   const [cancelingSubscription, setCancelingSubscription] = useState(false);
   const [settingsStatusMessage, setSettingsStatusMessage] = useState("");
   const [manageStatusMessage, setManageStatusMessage] = useState("");
@@ -1289,6 +1452,7 @@ export default function ChatPage() {
   const [error, setError] = useState("");
   const [hasChatAccess, setHasChatAccess] = useState(true);
   const [isUpgradeOverlayOpen, setIsUpgradeOverlayOpen] = useState(false);
+  const [chatAccessReason, setChatAccessReason] = useState<string | null>(null);
   const [trialMessagesUsed, setTrialMessagesUsed] = useState<number | null>(null);
   const [trialMessagesRemaining, setTrialMessagesRemaining] = useState<number | null>(
     null
@@ -1438,6 +1602,163 @@ export default function ChatPage() {
 
     return ACTIVE_SUBSCRIPTION_STATUSES.has(subscriptionStatus.toLowerCase());
   }, [subscriptionStatus]);
+  const resolvedSubscriptionName = useMemo(() => {
+    if (typeof subscriptionName === "string" && subscriptionName.trim().length > 0) {
+      return subscriptionName;
+    }
+    return hasActiveSubscription ? "Active plan" : null;
+  }, [hasActiveSubscription, subscriptionName]);
+  const isSubscriptionCreditsExhausted = chatAccessReason === "subscription_credits_exhausted";
+  const upgradeOverlayTitle = isSubscriptionCreditsExhausted
+    ? "No credits remaining on your plan"
+    : "Upgrade to continue using GPT-4";
+  const upgradeOverlayDescription = isSubscriptionCreditsExhausted
+    ? "Your subscription is active, but your monthly credits are exhausted. Buy a credit pack now or wait for your renewal."
+    : "Your free trial is exhausted. Choose a plan to keep chatting with full GPT-4 capabilities.";
+  const usageProjection = useMemo(() => {
+    const monthToDate = usageAnalyticsMonthToDate;
+    const planLimit =
+      typeof usageAnalyticsPlanLimitCredits === "number" &&
+      Number.isFinite(usageAnalyticsPlanLimitCredits) &&
+      usageAnalyticsPlanLimitCredits > 0
+        ? usageAnalyticsPlanLimitCredits
+        : null;
+
+    const monthConsumed =
+      typeof monthToDate?.credits_consumed === "number" && Number.isFinite(monthToDate.credits_consumed)
+        ? monthToDate.credits_consumed
+        : 0;
+    const projected =
+      typeof monthToDate?.projected_credits === "number" && Number.isFinite(monthToDate.projected_credits)
+        ? monthToDate.projected_credits
+        : 0;
+    const daysElapsed =
+      typeof monthToDate?.days_elapsed === "number" && Number.isFinite(monthToDate.days_elapsed)
+        ? Math.max(1, Math.floor(monthToDate.days_elapsed))
+        : 1;
+    const totalDays =
+      typeof monthToDate?.total_days === "number" && Number.isFinite(monthToDate.total_days)
+        ? Math.max(daysElapsed, Math.floor(monthToDate.total_days))
+        : daysElapsed;
+    const daysRemainingInMonth = Math.max(totalDays - daysElapsed, 0);
+    const avgDailyRate = monthConsumed / Math.max(daysElapsed, 1);
+
+    const utilizationPercent = planLimit
+      ? Number(Math.min(999, (monthConsumed / Math.max(planLimit, 1)) * 100).toFixed(2))
+      : null;
+    const projectionPercent = planLimit
+      ? Number(Math.min(999, (projected / Math.max(planLimit, 1)) * 100).toFixed(2))
+      : null;
+    const dailyPlanAllowance = planLimit
+      ? Number((planLimit / Math.max(totalDays, 1)).toFixed(2))
+      : null;
+
+    let daysUntilPlanExhaustion: number | null = null;
+    if (planLimit && avgDailyRate > 0) {
+      const remaining = planLimit - monthConsumed;
+      if (remaining <= 0) {
+        daysUntilPlanExhaustion = 0;
+      } else {
+        const estimated = Math.ceil(remaining / avgDailyRate);
+        daysUntilPlanExhaustion = estimated <= daysRemainingInMonth ? estimated : null;
+      }
+    }
+
+    return {
+      planLimit,
+      monthConsumed,
+      projected,
+      daysElapsed,
+      totalDays,
+      daysRemainingInMonth,
+      avgDailyRate: Number(avgDailyRate.toFixed(2)),
+      utilizationPercent,
+      projectionPercent,
+      dailyPlanAllowance,
+      daysUntilPlanExhaustion,
+    };
+  }, [usageAnalyticsMonthToDate, usageAnalyticsPlanLimitCredits]);
+
+  const usageProjectionToneClass = useMemo(() => {
+    const ratio = usageProjection.projectionPercent;
+    if (ratio === null) {
+      return "text-slate-200";
+    }
+    if (ratio < 60) {
+      return "text-emerald-200";
+    }
+    if (ratio <= 90) {
+      return "text-amber-200";
+    }
+    return "text-red-200";
+  }, [usageProjection.projectionPercent]);
+
+  const usageProjectionBadgeClass = useMemo(() => {
+    const ratio = usageProjection.projectionPercent;
+    if (ratio === null) {
+      return "border-slate-700/80 bg-slate-900/75 text-slate-200";
+    }
+    if (ratio < 60) {
+      return "border-emerald-300/45 bg-emerald-500/15 text-emerald-100";
+    }
+    if (ratio <= 90) {
+      return "border-amber-300/40 bg-amber-500/15 text-amber-100";
+    }
+    return "border-red-300/45 bg-red-500/20 text-red-100";
+  }, [usageProjection.projectionPercent]);
+
+  const usageUtilizationBarClass = useMemo(() => {
+    const percent = usageProjection.utilizationPercent;
+    if (percent === null) {
+      return "bg-slate-500";
+    }
+    if (percent < 60) {
+      return "bg-emerald-400";
+    }
+    if (percent <= 90) {
+      return "bg-amber-400";
+    }
+    return "bg-red-400";
+  }, [usageProjection.utilizationPercent]);
+
+  const usageInsights = useMemo(() => {
+    const insights: string[] = [];
+    const trend7 = usageAnalyticsKpis?.trend_7d_percent ?? 0;
+
+    if (trend7 > 5) {
+      insights.push(`Your usage increased by ${Math.abs(trend7).toFixed(2)}% compared to last week.`);
+    } else if (trend7 < -5) {
+      insights.push(`Your usage decreased by ${Math.abs(trend7).toFixed(2)}% compared to last week.`);
+    } else {
+      insights.push("Usage is stable compared to the previous week.");
+    }
+
+    if (!usageProjection.planLimit) {
+      insights.push("No monthly plan limit detected. Projection is shown for monitoring only.");
+    } else if (usageProjection.daysUntilPlanExhaustion === 0) {
+      insights.push("You have already exceeded your monthly plan allowance.");
+    } else if (
+      typeof usageProjection.daysUntilPlanExhaustion === "number" &&
+      usageProjection.daysUntilPlanExhaustion > 0
+    ) {
+      insights.push(
+        `At this pace, you will exceed your plan in about ${usageProjection.daysUntilPlanExhaustion} day(s).`
+      );
+    } else {
+      insights.push("At this pace, your monthly allowance should remain sufficient.");
+    }
+
+    const avgTokensPerRequest = usageAnalyticsKpis?.avg_tokens_per_request ?? 0;
+    const avgCreditsPerRequest = usageAnalyticsKpis?.avg_credits_per_request ?? 0;
+    insights.push(
+      `Average request footprint: ${formatUsageDecimal(
+        avgTokensPerRequest,
+        0
+      )} tokens and ${formatUsageDecimal(avgCreditsPerRequest, 3)} credits per request.`
+    );
+
+    return insights;
+  }, [usageAnalyticsKpis, usageProjection.daysUntilPlanExhaustion, usageProjection.planLimit]);
   const customInstructionsSummary = useMemo(() => {
     const normalized = customInstructions.trim();
     if (!normalized) {
@@ -1786,7 +2107,7 @@ export default function ChatPage() {
     }
   }, [loadMemoryItems]);
 
-  const loadBillingInvoices = useCallback(async () => {
+  const loadBillingInvoices = useCallback(async (options?: { sync?: boolean }) => {
     setLoadingBillingInvoices(true);
 
     try {
@@ -1804,7 +2125,8 @@ export default function ChatPage() {
         return;
       }
 
-      const response = await fetch("/api/billing/invoices", {
+      const query = options?.sync ? "?sync=1" : "";
+      const response = await fetch(`/api/billing/invoices${query}`, {
         method: "GET",
         headers: {
           Authorization: `Bearer ${session.access_token}`,
@@ -1872,6 +2194,155 @@ export default function ChatPage() {
     }
   }, []);
 
+  const handleDownloadInvoicePdf = useCallback(async (invoice: BillingInvoice) => {
+    setDownloadingInvoiceId(invoice.id);
+    setManageStatusMessage("");
+    setError("");
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.access_token) {
+        throw new Error("Unauthorized. Please sign in again.");
+      }
+
+      const response = await fetch(`/api/billing/invoices/${invoice.id}/pdf`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(payload.error || "Failed to download invoice PDF.");
+      }
+
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const fileNameBase = (invoice.provider_invoice_id ?? invoice.id)
+        .replace(/[^a-zA-Z0-9._-]/g, "-")
+        .replace(/-+/g, "-");
+
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = `${fileNameBase}.pdf`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch (downloadError) {
+      const messageText =
+        downloadError instanceof Error
+          ? downloadError.message
+          : "Failed to download invoice PDF.";
+      setManageStatusMessage(messageText);
+      setError(messageText);
+    } finally {
+      setDownloadingInvoiceId(null);
+    }
+  }, []);
+
+  const loadUsageAnalytics = useCallback(
+    async (options?: {
+      preset?: UsageAnalyticsPreset;
+      customFrom?: string;
+      customTo?: string;
+    }) => {
+      const preset = options?.preset ?? usageAnalyticsPreset;
+      const customFrom = options?.customFrom ?? usageAnalyticsCustomFrom;
+      const customTo = options?.customTo ?? usageAnalyticsCustomTo;
+
+      if (preset === "custom") {
+        if (!customFrom || !customTo) {
+          setError("For custom analytics range, choose both start and end dates.");
+          return;
+        }
+
+        if (customFrom > customTo) {
+          setError("Custom analytics range is invalid: start date is after end date.");
+          return;
+        }
+      }
+
+      setLoadingUsageAnalytics(true);
+
+      try {
+        const {
+          data: { session },
+          error: sessionError,
+        } = await supabase.auth.getSession();
+
+        if (sessionError) {
+          throw new Error(sessionError.message);
+        }
+
+        if (!session?.access_token) {
+          setUsageAnalyticsKpis(null);
+          setUsageAnalyticsMonthToDate(null);
+          setUsageAnalyticsPlanLimitCredits(null);
+          setUsageAnalyticsSeries([]);
+          return;
+        }
+
+        const params = new URLSearchParams();
+        params.set("preset", preset);
+        if (preset === "custom") {
+          params.set("from", customFrom);
+          params.set("to", customTo);
+        }
+
+        const response = await fetch(`/api/billing/usage-analytics?${params.toString()}`, {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${session.access_token}`,
+          },
+        });
+
+        const payload = (await response.json().catch(() => ({}))) as UsageAnalyticsResponse;
+        if (!response.ok) {
+          throw new Error(payload.error || "Failed to load usage analytics.");
+        }
+
+        setUsageAnalyticsKpis(
+          payload.kpis && typeof payload.kpis === "object" ? payload.kpis : null
+        );
+        setUsageAnalyticsMonthToDate(
+          payload.month_to_date && typeof payload.month_to_date === "object"
+            ? payload.month_to_date
+            : null
+        );
+        setUsageAnalyticsPlanLimitCredits(
+          typeof payload.plan_limit_credits === "number" &&
+            Number.isFinite(payload.plan_limit_credits)
+            ? payload.plan_limit_credits
+            : null
+        );
+        setUsageAnalyticsSeries(Array.isArray(payload.series) ? payload.series : []);
+      } catch (loadAnalyticsError) {
+        const messageText =
+          loadAnalyticsError instanceof Error
+            ? loadAnalyticsError.message
+            : "Failed to load usage analytics.";
+        setError(messageText);
+        setUsageAnalyticsKpis(null);
+        setUsageAnalyticsMonthToDate(null);
+        setUsageAnalyticsPlanLimitCredits(null);
+        setUsageAnalyticsSeries([]);
+      } finally {
+        setLoadingUsageAnalytics(false);
+      }
+    },
+    [usageAnalyticsCustomFrom, usageAnalyticsCustomTo, usageAnalyticsPreset]
+  );
+
   const loadAdminRole = useCallback(async () => {
     try {
       const {
@@ -1918,6 +2389,7 @@ export default function ChatPage() {
     if (!session?.access_token) {
       setHasChatAccess(false);
       setIsUpgradeOverlayOpen(true);
+      setChatAccessReason(null);
       setEnforcedModelFromAccess(null);
       setAllowedModelsFromAccess(null);
       return null;
@@ -1939,6 +2411,7 @@ export default function ChatPage() {
 
       const allowed = Boolean(payload.allowed);
       let resolvedCredits: number | null = null;
+      setChatAccessReason(typeof payload.reason === "string" ? payload.reason : null);
       setHasChatAccess(allowed);
       setTrialMessagesUsed(
         typeof payload.trial_messages_used === "number"
@@ -1962,8 +2435,17 @@ export default function ChatPage() {
       }
 
       if (payload.active_plan && typeof payload.active_plan === "object") {
-        if (typeof payload.active_plan.display_name === "string") {
-          setSubscriptionName(payload.active_plan.display_name);
+        const activePlanDisplayName =
+          typeof payload.active_plan.display_name === "string" &&
+          payload.active_plan.display_name.trim().length > 0
+            ? payload.active_plan.display_name
+            : typeof payload.active_plan.id === "string" &&
+                payload.active_plan.id.trim().length > 0
+              ? payload.active_plan.id
+              : null;
+
+        if (activePlanDisplayName) {
+          setSubscriptionName(activePlanDisplayName);
         }
         if (typeof payload.active_plan.status === "string") {
           setSubscriptionStatus(payload.active_plan.status);
@@ -2013,6 +2495,7 @@ export default function ChatPage() {
         accessError instanceof Error
           ? accessError.message
           : "Failed to load access state.";
+      setChatAccessReason(null);
       setError((current) => current || messageText);
       return null;
     }
@@ -2078,8 +2561,11 @@ export default function ChatPage() {
 
     const { data, error: conversationsError } = await supabase
       .from("conversations")
-      .select("id, title, updated_at, is_pinned, pinned_at, project_id, is_archived, archived_at")
+      .select(
+        "id, title, updated_at, conversation_type, is_pinned, pinned_at, project_id, is_archived, archived_at"
+      )
       .eq("user_id", session.user.id)
+      .eq("conversation_type", "chat")
       .eq("is_archived", false)
       .order("is_pinned", { ascending: false })
       .order("pinned_at", { ascending: false, nullsFirst: false })
@@ -2096,15 +2582,10 @@ export default function ChatPage() {
     setConversations(nextConversations);
 
     setCurrentConversationId((previousId) => {
-      if (nextConversations.length === 0) {
-        return null;
-      }
-
-      if (previousId && nextConversations.some((item) => item.id === previousId)) {
+      if (previousId) {
         return previousId;
       }
-
-      return nextConversations[0].id;
+      return nextConversations[0]?.id ?? null;
     });
   }, []);
 
@@ -2132,9 +2613,10 @@ export default function ChatPage() {
       const { data, error: archivedError } = await supabase
         .from("conversations")
         .select(
-          "id, title, updated_at, is_pinned, pinned_at, project_id, is_archived, archived_at"
+          "id, title, updated_at, conversation_type, is_pinned, pinned_at, project_id, is_archived, archived_at"
         )
         .eq("user_id", session.user.id)
+        .eq("conversation_type", "chat")
         .eq("is_archived", true)
         .order("archived_at", { ascending: false, nullsFirst: false })
         .order("updated_at", { ascending: false });
@@ -2235,9 +2717,10 @@ export default function ChatPage() {
       .insert({
         user_id: userId,
         title: "New chat",
+        conversation_type: "chat",
       })
       .select(
-        "id, title, updated_at, is_pinned, pinned_at, project_id, is_archived, archived_at"
+        "id, title, updated_at, conversation_type, is_pinned, pinned_at, project_id, is_archived, archived_at"
       )
       .single();
 
@@ -2363,6 +2846,41 @@ export default function ChatPage() {
       const files = Array.from(event.target.files ?? []);
       event.target.value = "";
       addPendingImageFiles(files);
+    },
+    [addPendingImageFiles]
+  );
+
+  const handleComposerPaste = useCallback(
+    (event: ClipboardEvent<HTMLTextAreaElement>) => {
+      const clipboardData = event.clipboardData;
+      if (!clipboardData) {
+        return;
+      }
+
+      const pastedImageFiles: File[] = [];
+
+      for (const item of Array.from(clipboardData.items)) {
+        if (item.kind !== "file" || !item.type.startsWith("image/")) {
+          continue;
+        }
+
+        const file = item.getAsFile();
+        if (file) {
+          pastedImageFiles.push(file);
+        }
+      }
+
+      if (pastedImageFiles.length === 0) {
+        for (const file of Array.from(clipboardData.files)) {
+          if (file.type.startsWith("image/")) {
+            pastedImageFiles.push(file);
+          }
+        }
+      }
+
+      if (pastedImageFiles.length > 0) {
+        addPendingImageFiles(pastedImageFiles);
+      }
     },
     [addPendingImageFiles]
   );
@@ -3136,6 +3654,7 @@ export default function ChatPage() {
           clearingConversationMemory ||
           loadingBillingInvoices ||
           loadingCreditLedger ||
+          loadingUsageAnalytics ||
           deletingAllConversations ||
           restoringArchivedConversationId !== null ||
           deletingArchivedConversationId !== null ||
@@ -3179,6 +3698,7 @@ export default function ChatPage() {
     clearingConversationMemory,
     loadingBillingInvoices,
     loadingCreditLedger,
+    loadingUsageAnalytics,
     deletingAllConversations,
     restoringArchivedConversationId,
     deletingArchivedConversationId,
@@ -3224,6 +3744,58 @@ export default function ChatPage() {
   useEffect(() => {
     setCopiedConversation(false);
   }, [currentConversationId]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
+
+    if (!currentConversationId) {
+      return;
+    }
+
+    if (!conversations.some((item) => item.id === currentConversationId)) {
+      return;
+    }
+
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(LAST_CHAT_CONVERSATION_STORAGE_KEY, currentConversationId);
+      }
+    } catch {
+      // ignore storage write errors
+    }
+  }, [conversations, currentConversationId, isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
+
+    if (!currentConversationId) {
+      let storedId: string | null = null;
+      try {
+        if (typeof window !== "undefined") {
+          const rawStored = window.localStorage.getItem(LAST_CHAT_CONVERSATION_STORAGE_KEY);
+          storedId = rawStored && rawStored.trim().length > 0 ? rawStored : null;
+        }
+      } catch {
+        storedId = null;
+      }
+
+      if (storedId && conversations.some((item) => item.id === storedId)) {
+        setCurrentConversationId(storedId);
+      } else if (conversations[0]?.id) {
+        setCurrentConversationId(conversations[0].id);
+      }
+      return;
+    }
+
+    const existsInChat = conversations.some((item) => item.id === currentConversationId);
+    if (!existsInChat) {
+      setCurrentConversationId(conversations[0]?.id ?? null);
+    }
+  }, [conversations, currentConversationId, isAuthenticated]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -3305,6 +3877,7 @@ export default function ChatPage() {
           loadArchivedConversations(),
           loadBillingInvoices(),
           loadCreditLedger(),
+          loadUsageAnalytics(),
         ]);
         setActiveSettingsTab("account");
         setIsSettingsModalOpen(true);
@@ -3323,6 +3896,7 @@ export default function ChatPage() {
     loadArchivedConversations,
     loadBillingInvoices,
     loadCreditLedger,
+    loadUsageAnalytics,
     loadProfile,
     pendingQueryAction,
   ]);
@@ -3797,9 +4371,10 @@ export default function ChatPage() {
         .insert({
           user_id: session.user.id,
           title: "New chat",
+          conversation_type: "chat",
         })
         .select(
-          "id, title, updated_at, is_pinned, pinned_at, project_id, is_archived, archived_at"
+          "id, title, updated_at, conversation_type, is_pinned, pinned_at, project_id, is_archived, archived_at"
         )
         .single();
 
@@ -4727,7 +5302,11 @@ export default function ChatPage() {
 
     if (!hasChatAccess) {
       setIsUpgradeOverlayOpen(true);
-      setError("Upgrade to continue using GPT-4.");
+      setError(
+        isSubscriptionCreditsExhausted
+          ? "No credits remaining for this billing period."
+          : "Upgrade to continue using GPT-4."
+      );
       return;
     }
 
@@ -4829,11 +5408,41 @@ export default function ChatPage() {
           const errorPayload = (await response.json()) as {
             error?: string;
             paywall?: boolean;
+            reason?: string | null;
+            active_plan?: {
+              id?: string;
+              display_name?: string | null;
+              status?: string | null;
+              current_period_end?: string | null;
+            } | null;
           };
           if (typeof errorPayload.error === "string" && errorPayload.error.trim()) {
             errorText = errorPayload.error;
           }
           if (errorPayload.paywall) {
+            setChatAccessReason(
+              typeof errorPayload.reason === "string" ? errorPayload.reason : null
+            );
+            if (errorPayload.active_plan && typeof errorPayload.active_plan === "object") {
+              const activePlanDisplayName =
+                typeof errorPayload.active_plan.display_name === "string" &&
+                errorPayload.active_plan.display_name.trim().length > 0
+                  ? errorPayload.active_plan.display_name
+                  : typeof errorPayload.active_plan.id === "string" &&
+                      errorPayload.active_plan.id.trim().length > 0
+                    ? errorPayload.active_plan.id
+                    : null;
+
+              if (activePlanDisplayName) {
+                setSubscriptionName(activePlanDisplayName);
+              }
+              if (typeof errorPayload.active_plan.status === "string") {
+                setSubscriptionStatus(errorPayload.active_plan.status);
+              }
+              if (typeof errorPayload.active_plan.current_period_end === "string") {
+                setSubscriptionRenewalDate(errorPayload.active_plan.current_period_end);
+              }
+            }
             setIsUpgradeOverlayOpen(true);
           }
         } catch {
@@ -5017,8 +5626,26 @@ export default function ChatPage() {
         loadChatAccess(),
         loadBillingInvoices(),
         loadCreditLedger(),
+        loadUsageAnalytics(),
       ]);
     })();
+  };
+
+  const handleOpenArenaMode = () => {
+    try {
+      if (typeof window !== "undefined" && currentConversationId) {
+        window.localStorage.setItem(LAST_CHAT_CONVERSATION_STORAGE_KEY, currentConversationId);
+      }
+    } catch {
+      // ignore storage write errors
+    }
+
+    setMobileSidebarOpen(false);
+    setOpenActionsConversationId(null);
+    setActionsAnchorRect(null);
+    setOpenProjectActionsProjectId(null);
+    setProjectActionsAnchorRect(null);
+    router.push("/arena");
   };
 
   const closeSettingsLightbox = () => {
@@ -5030,8 +5657,11 @@ export default function ChatPage() {
       loadingMemoryItems ||
       loadingBillingInvoices ||
       loadingCreditLedger ||
+      loadingUsageAnalytics ||
+      loadingAccountSessions ||
       openingBillingPortal ||
       resumingSubscription ||
+      revokingAllSessions ||
       deletingAllConversations ||
       restoringArchivedConversationId !== null ||
       deletingArchivedConversationId !== null ||
@@ -5048,6 +5678,53 @@ export default function ChatPage() {
     setDeleteAccountConfirmText("");
   };
 
+  const loadAccountSessions = async () => {
+    setLoadingAccountSessions(true);
+    setManageStatusMessage("");
+    setError("");
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.access_token) {
+        throw new Error("Unauthorized. Please sign in again.");
+      }
+
+      const response = await fetch("/api/account/sessions", {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as AccountSessionsResponse;
+      if (!response.ok) {
+        throw new Error(payload.error || "Failed to load account sessions.");
+      }
+
+      setSessionsFeatureAvailable(payload.available !== false);
+      setAccountSessions(Array.isArray(payload.sessions) ? payload.sessions : []);
+    } catch (loadSessionsError) {
+      const messageText =
+        loadSessionsError instanceof Error
+          ? loadSessionsError.message
+          : "Failed to load account sessions.";
+      setManageStatusMessage(messageText);
+      setError(messageText);
+      setSessionsFeatureAvailable(false);
+      setAccountSessions([]);
+    } finally {
+      setLoadingAccountSessions(false);
+    }
+  };
+
   const openManageAccountLightbox = () => {
     setManageStatusMessage("");
     setIsManageProfileEditing(false);
@@ -5059,7 +5736,10 @@ export default function ChatPage() {
     setManageEmail(userEmail ?? "");
     setDeleteAccountConfirmText("");
     setIsDeleteAccountModalOpen(false);
+    setSessionsFeatureAvailable(true);
     setIsManageAccountModalOpen(true);
+    void loadAccountSessions();
+    void loadBillingInvoices();
   };
 
   const closeManageAccountLightbox = () => {
@@ -5067,6 +5747,8 @@ export default function ChatPage() {
       savingManageName ||
       savingManageEmail ||
       savingManagePassword ||
+      loadingAccountSessions ||
+      revokingAllSessions ||
       cancelingSubscription ||
       resumingSubscription ||
       openingBillingPortal ||
@@ -5536,6 +6218,66 @@ export default function ChatPage() {
     }
   };
 
+  const handleRevokeAllSessions = async () => {
+    if (revokingAllSessions) {
+      return;
+    }
+
+    const confirmed = window.confirm(
+      "This will sign you out from all devices, including this one. Continue?"
+    );
+    if (!confirmed) {
+      return;
+    }
+
+    setRevokingAllSessions(true);
+    setManageStatusMessage("");
+    setError("");
+
+    try {
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError) {
+        throw new Error(sessionError.message);
+      }
+
+      if (!session?.access_token) {
+        throw new Error("Unauthorized. Please sign in again.");
+      }
+
+      const response = await fetch("/api/account/sessions", {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as RevokeAccountSessionsResponse;
+      if (!response.ok) {
+        throw new Error(payload.error || "Failed to revoke account sessions.");
+      }
+
+      const { error: signOutError } = await supabase.auth.signOut();
+      if (signOutError) {
+        throw new Error(signOutError.message);
+      }
+
+      router.replace("/login?logged_out_all=1");
+    } catch (revokeSessionsError) {
+      const messageText =
+        revokeSessionsError instanceof Error
+          ? revokeSessionsError.message
+          : "Failed to revoke account sessions.";
+      setManageStatusMessage(messageText);
+      setError(messageText);
+    } finally {
+      setRevokingAllSessions(false);
+    }
+  };
+
   const handleCancelStripeSubscription = async () => {
     if (cancelAtPeriodEnd) {
       setManageStatusMessage(
@@ -5761,7 +6503,11 @@ export default function ChatPage() {
     const pendingImagesToSend = [...pendingImageAttachments];
     if (!hasChatAccess) {
       setIsUpgradeOverlayOpen(true);
-      setError("Upgrade to continue using GPT-4.");
+      setError(
+        isSubscriptionCreditsExhausted
+          ? "No credits remaining for this billing period."
+          : "Upgrade to continue using GPT-4."
+      );
       return;
     }
 
@@ -5866,6 +6612,9 @@ export default function ChatPage() {
           if (response.status === 402 || errorPayload.paywall) {
             setHasChatAccess(false);
             setIsUpgradeOverlayOpen(true);
+            setChatAccessReason(
+              typeof errorPayload.reason === "string" ? errorPayload.reason : null
+            );
             setTrialMessagesUsed(
               typeof errorPayload.trial_messages_used === "number"
                 ? errorPayload.trial_messages_used
@@ -5876,6 +6625,29 @@ export default function ChatPage() {
                 ? errorPayload.trial_messages_remaining
                 : null
             );
+
+            if (errorPayload.active_plan && typeof errorPayload.active_plan === "object") {
+              const activePlanDisplayName =
+                typeof errorPayload.active_plan.display_name === "string" &&
+                errorPayload.active_plan.display_name.trim().length > 0
+                  ? errorPayload.active_plan.display_name
+                  : typeof errorPayload.active_plan.id === "string" &&
+                      errorPayload.active_plan.id.trim().length > 0
+                    ? errorPayload.active_plan.id
+                    : null;
+
+              if (activePlanDisplayName) {
+                setSubscriptionName(activePlanDisplayName);
+              }
+
+              if (typeof errorPayload.active_plan.status === "string") {
+                setSubscriptionStatus(errorPayload.active_plan.status);
+              }
+
+              if (typeof errorPayload.active_plan.current_period_end === "string") {
+                setSubscriptionRenewalDate(errorPayload.active_plan.current_period_end);
+              }
+            }
           }
         } catch {
           // no-op
@@ -6195,38 +6967,69 @@ export default function ChatPage() {
               Access required
             </p>
             <h3 className="mt-2 text-xl font-semibold text-slate-100">
-              Upgrade to continue using GPT-4
+              {upgradeOverlayTitle}
             </h3>
-            <p className="mt-3 text-sm text-slate-300">
-              Your free trial is exhausted. Choose a plan to keep chatting with full GPT-4
-              capabilities.
-            </p>
-            <p className="mt-2 text-xs text-slate-400">
-              Trial used: {trialMessagesUsed ?? 0} messages
-              {typeof trialMessagesRemaining === "number"
-                ? ` • Remaining: ${trialMessagesRemaining}`
-                : ""}
-            </p>
+            <p className="mt-3 text-sm text-slate-300">{upgradeOverlayDescription}</p>
+            {isSubscriptionCreditsExhausted ? (
+              <p className="mt-2 text-xs text-slate-400">
+                Current plan: {resolvedSubscriptionName ?? "Active plan"}
+                {subscriptionRenewalDate
+                  ? ` | Renewal: ${formatMessageTimestamp(subscriptionRenewalDate)}`
+                  : ""}
+              </p>
+            ) : (
+              <p className="mt-2 text-xs text-slate-400">
+                Trial used: {trialMessagesUsed ?? 0} messages
+                {typeof trialMessagesRemaining === "number"
+                  ? ` | Remaining: ${trialMessagesRemaining}`
+                  : ""}
+              </p>
+            )}
 
             <div className="mt-5 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  goToPricingPage();
-                }}
-                className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100"
-              >
-                View Plans
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  goToPricingPage();
-                }}
-                className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-3 py-2 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/30"
-              >
-                Upgrade Now
-              </button>
+              {isSubscriptionCreditsExhausted ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openManageAccountLightbox();
+                    }}
+                    className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100"
+                  >
+                    Manage Plan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      openBuyCreditsLightbox();
+                    }}
+                    className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-3 py-2 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/30"
+                  >
+                    Buy Credits
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      goToPricingPage();
+                    }}
+                    className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100"
+                  >
+                    View Plans
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      goToPricingPage();
+                    }}
+                    className="inline-flex items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-3 py-2 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/30"
+                  >
+                    Upgrade Now
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -6425,6 +7228,20 @@ export default function ChatPage() {
                 </div>
               );
             })}
+                <div className="px-2 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                  Games
+                </div>
+                <button
+                  type="button"
+                  onClick={handleOpenArenaMode}
+                  className="mx-1 flex w-[calc(100%-0.5rem)] items-center justify-between rounded-xl border border-slate-700/80 bg-slate-900/75 px-3 py-2 text-left text-sm text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
+                >
+                  <span className="truncate">Echo Arena 🎮</span>
+                  <span className="rounded-full border border-emerald-300/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-emerald-100">
+                    New
+                  </span>
+                </button>
+
                 {pinnedConversations.length > 0 && (
                   <div className="px-2 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
                     Pinned chats
@@ -6440,6 +7257,7 @@ export default function ChatPage() {
                 )}
 
                 {regularConversations.map((conversation) => renderConversationItem(conversation))}
+
               </>
             )}
           </div>
@@ -6451,7 +7269,7 @@ export default function ChatPage() {
                   Subscription
                 </p>
                 <p className="subscription-plan-name mt-1 text-sm font-semibold text-slate-100">
-                  {subscriptionName ?? "No active plan"}
+                  {resolvedSubscriptionName ?? "No active plan"}
                 </p>
                 {hasActiveSubscription ? (
                   <p className="subscription-meta mt-1 text-xs text-slate-300">
@@ -6610,7 +7428,7 @@ export default function ChatPage() {
                   onClick={openBuyCreditsLightbox}
                   className="mt-1 flex w-full items-center rounded-xl px-3 py-2 text-left text-sm text-emerald-100 transition hover:bg-emerald-500/15"
                 >
-                  ⚡ Buy AI Credits
+                  Buy AI Credits
                 </button>
                 <button
                   type="button"
@@ -7008,7 +7826,7 @@ export default function ChatPage() {
                           regeneratingMessageId !== null
                         }
                         aria-label="Upload image"
-                        title="Upload image"
+                        title="Upload image (or paste screenshot)"
                         className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-base text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         +
@@ -7020,6 +7838,7 @@ export default function ChatPage() {
                         disabled={!hasChatAccess || regeneratingMessageId !== null}
                         value={input}
                         onChange={(event) => setInput(event.target.value)}
+                        onPaste={handleComposerPaste}
                         onKeyDown={handleComposerKeyDown}
                         placeholder="Message Echo..."
                         className="max-h-[180px] min-h-[44px] flex-1 resize-none bg-transparent px-2 py-2 text-[15px] leading-6 text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
@@ -7183,7 +8002,7 @@ export default function ChatPage() {
                 <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2">
                   <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">Plan</p>
                   <p className="mt-1 text-sm font-medium text-slate-100">
-                    {subscriptionName ?? "-"}
+                    {resolvedSubscriptionName ?? "-"}
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-slate-950/75 px-3 py-2">
@@ -7361,6 +8180,9 @@ export default function ChatPage() {
                           if (tab.id !== "ai_behavior") {
                             setIsCustomInstructionsEditing(false);
                           }
+                          if (tab.id === "account") {
+                            void loadUsageAnalytics();
+                          }
                         }}
                         className={`rounded-xl border px-3 py-2 text-xs font-semibold uppercase tracking-[0.08em] transition ${
                           isActive
@@ -7405,7 +8227,7 @@ export default function ChatPage() {
                             Subscription
                           </p>
                           <p className="mt-1 text-base font-semibold text-slate-100">
-                            {subscriptionName ?? "-"}
+                            {resolvedSubscriptionName ?? "-"}
                           </p>
                         </div>
                         <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
@@ -7879,7 +8701,7 @@ export default function ChatPage() {
                               Subscription
                             </p>
                             <p className="mt-1 text-base font-semibold text-slate-100">
-                              {subscriptionName ?? "-"}
+                              {resolvedSubscriptionName ?? "-"}
                             </p>
                             <p className="mt-1 text-xs text-slate-500">
                               Status: {subscriptionStatus ?? "-"}
@@ -7958,6 +8780,465 @@ export default function ChatPage() {
                       </section>
 
                       <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                          <div>
+                            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
+                              Usage analytics
+                            </p>
+                            <p className="mt-1 text-xs text-slate-400">
+                              Decision-oriented usage view with monthly projection and allowance risk.
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setUsageAnalyticsChartMode("line")}
+                              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                                usageAnalyticsChartMode === "line"
+                                  ? "border-emerald-300/45 bg-emerald-500/15 text-emerald-100"
+                                  : "border-slate-700/80 bg-slate-900/85 text-slate-200 hover:border-emerald-300/40 hover:text-emerald-100"
+                              }`}
+                            >
+                              Curve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setUsageAnalyticsChartMode("bar")}
+                              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                                usageAnalyticsChartMode === "bar"
+                                  ? "border-emerald-300/45 bg-emerald-500/15 text-emerald-100"
+                                  : "border-slate-700/80 bg-slate-900/85 text-slate-200 hover:border-emerald-300/40 hover:text-emerald-100"
+                              }`}
+                            >
+                              Bars
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setUsageAnalyticsViewMode("credits")}
+                              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                                usageAnalyticsViewMode === "credits"
+                                  ? "border-emerald-300/45 bg-emerald-500/15 text-emerald-100"
+                                  : "border-slate-700/80 bg-slate-900/85 text-slate-200 hover:border-emerald-300/40 hover:text-emerald-100"
+                              }`}
+                            >
+                              Credits view
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setUsageAnalyticsViewMode("mixed")}
+                              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                                usageAnalyticsViewMode === "mixed"
+                                  ? "border-emerald-300/45 bg-emerald-500/15 text-emerald-100"
+                                  : "border-slate-700/80 bg-slate-900/85 text-slate-200 hover:border-emerald-300/40 hover:text-emerald-100"
+                              }`}
+                            >
+                              Mixed view
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="mt-3 grid gap-2 md:grid-cols-[auto_auto_auto_auto_auto]">
+                          <select
+                            value={usageAnalyticsPreset}
+                            onChange={(event) =>
+                              setUsageAnalyticsPreset(event.target.value as UsageAnalyticsPreset)
+                            }
+                            className="input-base rounded-xl px-3 py-2 text-sm"
+                          >
+                            <option value="7d">Last 7 days</option>
+                            <option value="30d">Last 30 days</option>
+                            <option value="90d">Last 90 days</option>
+                            <option value="365d">Last 365 days</option>
+                            <option value="custom">Custom range</option>
+                          </select>
+
+                          <input
+                            type="date"
+                            value={usageAnalyticsCustomFrom}
+                            onChange={(event) => setUsageAnalyticsCustomFrom(event.target.value)}
+                            disabled={usageAnalyticsPreset !== "custom"}
+                            className="input-base rounded-xl px-3 py-2 text-sm disabled:opacity-60"
+                          />
+
+                          <input
+                            type="date"
+                            value={usageAnalyticsCustomTo}
+                            onChange={(event) => setUsageAnalyticsCustomTo(event.target.value)}
+                            disabled={usageAnalyticsPreset !== "custom"}
+                            className="input-base rounded-xl px-3 py-2 text-sm disabled:opacity-60"
+                          />
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void loadUsageAnalytics();
+                            }}
+                            disabled={loadingUsageAnalytics}
+                            className="rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-4 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                          >
+                            {loadingUsageAnalytics ? "Loading..." : "Apply"}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void loadUsageAnalytics();
+                            }}
+                            disabled={loadingUsageAnalytics}
+                            className="rounded-xl border border-slate-700/80 bg-slate-900/85 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
+                          >
+                            Refresh
+                          </button>
+                        </div>
+
+                        <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+                            <p className="text-[11px] uppercase tracking-[0.1em] text-slate-500">
+                              Credits consumed (range)
+                            </p>
+                            <p className="mt-1 text-sm font-semibold text-slate-100">
+                              {formatUsageInteger(usageAnalyticsKpis?.credits_consumed_total)}
+                            </p>
+                          </div>
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+                            <p className="text-[11px] uppercase tracking-[0.1em] text-slate-500">
+                              Avg daily credits
+                            </p>
+                            <p className="mt-1 text-sm font-semibold text-slate-100">
+                              {formatUsageInteger(usageAnalyticsKpis?.average_daily_credits)}
+                            </p>
+                          </div>
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+                            <p className="text-[11px] uppercase tracking-[0.1em] text-slate-500">
+                              Credits 7d
+                            </p>
+                            <p className="mt-1 text-sm font-semibold text-slate-100">
+                              {formatUsageInteger(usageAnalyticsKpis?.credits_consumed_7d)}
+                            </p>
+                            <p
+                              className={`mt-1 text-[11px] font-medium ${getUsageTrendClass(
+                                usageAnalyticsKpis?.trend_7d_percent
+                              )}`}
+                            >
+                              Trend: {formatUsageTrend(usageAnalyticsKpis?.trend_7d_percent)}
+                            </p>
+                          </div>
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+                            <p className="text-[11px] uppercase tracking-[0.1em] text-slate-500">
+                              Credits 30d
+                            </p>
+                            <p className="mt-1 text-sm font-semibold text-slate-100">
+                              {formatUsageInteger(usageAnalyticsKpis?.credits_consumed_30d)}
+                            </p>
+                            <p
+                              className={`mt-1 text-[11px] font-medium ${getUsageTrendClass(
+                                usageAnalyticsKpis?.trend_30d_percent
+                              )}`}
+                            >
+                              Trend: {formatUsageTrend(usageAnalyticsKpis?.trend_30d_percent)}
+                            </p>
+                          </div>
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+                            <p className="text-[11px] uppercase tracking-[0.1em] text-slate-500">
+                              AI requests
+                            </p>
+                            <p className="mt-1 text-sm font-semibold text-slate-100">
+                              {formatUsageInteger(usageAnalyticsKpis?.requests_total)}
+                            </p>
+                          </div>
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+                            <p className="text-[11px] uppercase tracking-[0.1em] text-slate-500">
+                              Tokens
+                            </p>
+                            <p className="mt-1 text-sm font-semibold text-slate-100">
+                              {formatUsageInteger(usageAnalyticsKpis?.tokens_total)}
+                            </p>
+                          </div>
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+                            <p className="text-[11px] uppercase tracking-[0.1em] text-slate-500">
+                              Avg tokens / request
+                            </p>
+                            <p className="mt-1 text-sm font-semibold text-slate-100">
+                              {formatUsageDecimal(usageAnalyticsKpis?.avg_tokens_per_request, 0)}
+                            </p>
+                          </div>
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+                            <p className="text-[11px] uppercase tracking-[0.1em] text-slate-500">
+                              Avg credits / request
+                            </p>
+                            <p className="mt-1 text-sm font-semibold text-slate-100">
+                              {formatUsageDecimal(usageAnalyticsKpis?.avg_credits_per_request, 3)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="mt-3 grid gap-2 lg:grid-cols-3">
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 lg:col-span-2">
+                            <div className="flex items-center justify-between gap-3">
+                              <p className="text-[11px] uppercase tracking-[0.1em] text-slate-500">
+                                Monthly projection
+                              </p>
+                              <span
+                                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${usageProjectionBadgeClass}`}
+                              >
+                                {usageProjection.projectionPercent === null
+                                  ? "No plan limit"
+                                  : `${formatUsageDecimal(usageProjection.projectionPercent)}% projected`}
+                              </span>
+                            </div>
+                            <p className={`mt-2 text-sm font-semibold ${usageProjectionToneClass}`}>
+                              Projected usage this month: {formatUsageInteger(usageProjection.projected)} credits
+                            </p>
+                            <p className="mt-1 text-xs text-slate-400">
+                              Month-to-date: {formatUsageInteger(usageProjection.monthConsumed)} credits in{" "}
+                              {usageProjection.daysElapsed} day(s).
+                              {usageProjection.planLimit
+                                ? ` Daily allowance target: ${formatUsageDecimal(
+                                    usageProjection.dailyPlanAllowance,
+                                    2
+                                  )} credits/day.`
+                                : " Add an active monthly plan to enable allowance projection."}
+                            </p>
+                            {usageProjection.planLimit &&
+                              usageProjection.projected > usageProjection.planLimit && (
+                                <p className="mt-2 inline-flex rounded-lg border border-red-300/45 bg-red-500/20 px-2.5 py-1 text-xs font-medium text-red-100">
+                                  Warning: projected usage exceeds monthly plan limit.
+                                </p>
+                              )}
+                          </div>
+                          <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+                            <p className="text-[11px] uppercase tracking-[0.1em] text-slate-500">
+                              Plan utilization
+                            </p>
+                            <p className="mt-2 text-sm font-semibold text-slate-100">
+                              {usageProjection.utilizationPercent === null
+                                ? "No active monthly allowance"
+                                : `You have used ${formatUsageDecimal(
+                                    usageProjection.utilizationPercent,
+                                    1
+                                  )}% of your monthly allowance`}
+                            </p>
+                            <div className="mt-3 h-2 rounded-full bg-slate-800">
+                              <div
+                                className={`h-full rounded-full transition-all ${usageUtilizationBarClass}`}
+                                style={{
+                                  width: `${
+                                    usageProjection.utilizationPercent === null
+                                      ? 0
+                                      : Math.max(0, Math.min(100, usageProjection.utilizationPercent))
+                                  }%`,
+                                }}
+                              />
+                            </div>
+                            {usageProjection.planLimit && (
+                              <p className="mt-2 text-[11px] text-slate-400">
+                                Plan limit: {formatUsageInteger(usageProjection.planLimit)} credits/month
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="mt-3 rounded-lg border border-slate-800 bg-slate-900/70 p-3">
+                          <p className="text-[11px] uppercase tracking-[0.1em] text-slate-500">
+                            Insights
+                          </p>
+                          <div className="mt-2 space-y-1.5">
+                            {usageInsights.map((insight, index) => (
+                              <p key={`${insight}-${index}`} className="text-xs text-slate-300">
+                                {insight}
+                              </p>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="mt-3 h-72 rounded-lg border border-slate-800 bg-slate-900/65 p-2">
+                          {loadingUsageAnalytics ? (
+                            <p className="px-2 py-2 text-xs text-slate-400">Loading analytics...</p>
+                          ) : usageAnalyticsSeries.length === 0 ? (
+                            <p className="px-2 py-2 text-xs text-slate-500">
+                              No usage data for the selected range.
+                            </p>
+                          ) : (
+                            <ResponsiveContainer width="100%" height="100%">
+                              {usageAnalyticsChartMode === "line" ? (
+                                <LineChart data={usageAnalyticsSeries}>
+                                  <CartesianGrid
+                                    stroke="rgba(148,163,184,0.15)"
+                                    vertical={false}
+                                  />
+                                  <XAxis
+                                    dataKey="date"
+                                    tick={{ fill: "#94a3b8", fontSize: 11 }}
+                                    tickFormatter={formatUsageChartDay}
+                                  />
+                                  <YAxis
+                                    yAxisId="credits"
+                                    tick={{ fill: "#94a3b8", fontSize: 11 }}
+                                  />
+                                  {usageAnalyticsViewMode === "mixed" && (
+                                    <YAxis
+                                      yAxisId="requests"
+                                      orientation="right"
+                                      tick={{ fill: "#94a3b8", fontSize: 11 }}
+                                    />
+                                  )}
+                                  <Tooltip
+                                    content={({ active, payload, label }) => {
+                                      if (!active || !payload || payload.length === 0) {
+                                        return null;
+                                      }
+
+                                      const firstPayload = payload[0];
+                                      const row =
+                                        firstPayload && firstPayload.payload
+                                          ? (firstPayload.payload as UsageAnalyticsPoint)
+                                          : null;
+
+                                      if (!row) {
+                                        return null;
+                                      }
+
+                                      return (
+                                        <div className="rounded-lg border border-emerald-300/35 bg-slate-950/95 px-3 py-2 text-xs text-slate-100 shadow-lg">
+                                          <p className="font-medium text-emerald-100">
+                                            {typeof label === "string" ? formatUsageChartDay(label) : ""}
+                                          </p>
+                                          <p className="mt-1">
+                                            Credits: {formatUsageInteger(row.credits_consumed)}
+                                          </p>
+                                          <p>Requests: {formatUsageInteger(row.requests)}</p>
+                                          <p>Tokens: {formatUsageInteger(row.tokens)}</p>
+                                        </div>
+                                      );
+                                    }}
+                                  />
+                                  {typeof usageProjection.dailyPlanAllowance === "number" && (
+                                    <ReferenceLine
+                                      yAxisId="credits"
+                                      y={usageProjection.dailyPlanAllowance}
+                                      stroke="#f59e0b"
+                                      strokeDasharray="4 4"
+                                      ifOverflow="extendDomain"
+                                      label={{
+                                        value: "Daily plan allowance",
+                                        fill: "#fbbf24",
+                                        fontSize: 10,
+                                        position: "insideTopRight",
+                                      }}
+                                    />
+                                  )}
+                                  <Line
+                                    yAxisId="credits"
+                                    type="monotone"
+                                    dataKey="credits_consumed"
+                                    stroke="#34d399"
+                                    strokeWidth={2}
+                                    dot={false}
+                                    name="Credits consumed"
+                                  />
+                                  {usageAnalyticsViewMode === "mixed" && (
+                                    <Line
+                                      yAxisId="requests"
+                                      type="monotone"
+                                      dataKey="requests"
+                                      stroke="#60a5fa"
+                                      strokeWidth={2}
+                                      dot={false}
+                                      name="Requests"
+                                    />
+                                  )}
+                                </LineChart>
+                              ) : (
+                                <BarChart data={usageAnalyticsSeries}>
+                                  <CartesianGrid
+                                    stroke="rgba(148,163,184,0.15)"
+                                    vertical={false}
+                                  />
+                                  <XAxis
+                                    dataKey="date"
+                                    tick={{ fill: "#94a3b8", fontSize: 11 }}
+                                    tickFormatter={formatUsageChartDay}
+                                  />
+                                  <YAxis
+                                    yAxisId="credits"
+                                    tick={{ fill: "#94a3b8", fontSize: 11 }}
+                                  />
+                                  {usageAnalyticsViewMode === "mixed" && (
+                                    <YAxis
+                                      yAxisId="requests"
+                                      orientation="right"
+                                      tick={{ fill: "#94a3b8", fontSize: 11 }}
+                                    />
+                                  )}
+                                  <Tooltip
+                                    content={({ active, payload, label }) => {
+                                      if (!active || !payload || payload.length === 0) {
+                                        return null;
+                                      }
+
+                                      const firstPayload = payload[0];
+                                      const row =
+                                        firstPayload && firstPayload.payload
+                                          ? (firstPayload.payload as UsageAnalyticsPoint)
+                                          : null;
+
+                                      if (!row) {
+                                        return null;
+                                      }
+
+                                      return (
+                                        <div className="rounded-lg border border-emerald-300/35 bg-slate-950/95 px-3 py-2 text-xs text-slate-100 shadow-lg">
+                                          <p className="font-medium text-emerald-100">
+                                            {typeof label === "string" ? formatUsageChartDay(label) : ""}
+                                          </p>
+                                          <p className="mt-1">
+                                            Credits: {formatUsageInteger(row.credits_consumed)}
+                                          </p>
+                                          <p>Requests: {formatUsageInteger(row.requests)}</p>
+                                          <p>Tokens: {formatUsageInteger(row.tokens)}</p>
+                                        </div>
+                                      );
+                                    }}
+                                  />
+                                  {typeof usageProjection.dailyPlanAllowance === "number" && (
+                                    <ReferenceLine
+                                      yAxisId="credits"
+                                      y={usageProjection.dailyPlanAllowance}
+                                      stroke="#f59e0b"
+                                      strokeDasharray="4 4"
+                                      ifOverflow="extendDomain"
+                                      label={{
+                                        value: "Daily plan allowance",
+                                        fill: "#fbbf24",
+                                        fontSize: 10,
+                                        position: "insideTopRight",
+                                      }}
+                                    />
+                                  )}
+                                  <Bar
+                                    yAxisId="credits"
+                                    dataKey="credits_consumed"
+                                    fill="#10b981"
+                                    radius={[4, 4, 0, 0]}
+                                    name="Credits consumed"
+                                  />
+                                  {usageAnalyticsViewMode === "mixed" && (
+                                    <Bar
+                                      yAxisId="requests"
+                                      dataKey="requests"
+                                      fill="#3b82f6"
+                                      radius={[4, 4, 0, 0]}
+                                      name="Requests"
+                                    />
+                                  )}
+                                </BarChart>
+                              )}
+                            </ResponsiveContainer>
+                          )}
+                        </div>
+                      </section>
+
+                      <section className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
                         <div className="flex items-center justify-between gap-3">
                           <div>
                             <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">
@@ -7970,7 +9251,7 @@ export default function ChatPage() {
                           <button
                             type="button"
                             onClick={() => {
-                              void loadBillingInvoices();
+                              void loadBillingInvoices({ sync: true });
                             }}
                             disabled={loadingBillingInvoices}
                             className="inline-flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
@@ -8024,15 +9305,20 @@ export default function ChatPage() {
                                           Open invoice
                                         </a>
                                       )}
-                                      {invoice.invoice_pdf_url && (
-                                        <a
-                                          href={invoice.invoice_pdf_url}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="inline-flex items-center justify-center rounded-lg border border-emerald-300/45 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-100 transition hover:bg-emerald-500/25"
+                                      {(invoice.invoice_pdf_url ||
+                                        invoice.provider_invoice_id) && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            void handleDownloadInvoicePdf(invoice);
+                                          }}
+                                          disabled={downloadingInvoiceId === invoice.id}
+                                          className="inline-flex items-center justify-center rounded-lg border border-emerald-300/45 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
                                         >
-                                          Download PDF
-                                        </a>
+                                          {downloadingInvoiceId === invoice.id
+                                            ? "Downloading..."
+                                            : "Download PDF"}
+                                        </button>
                                       )}
                                     </div>
                                   </div>
@@ -8148,7 +9434,7 @@ export default function ChatPage() {
         >
           <div className="flex min-h-full items-center justify-center p-4">
             <div
-              className="w-full max-w-4xl rounded-3xl border border-emerald-300/30 bg-slate-950/94 p-4 shadow-[0_0_56px_rgba(16,185,129,0.2)] backdrop-blur-xl animate-[profilePanelIn_220ms_cubic-bezier(0.22,1,0.36,1)] sm:p-6"
+              className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-3xl border border-emerald-300/30 bg-slate-950/94 p-4 shadow-[0_0_56px_rgba(16,185,129,0.2)] backdrop-blur-xl animate-[profilePanelIn_220ms_cubic-bezier(0.22,1,0.36,1)] sm:p-6"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex items-start justify-between gap-3">
@@ -8266,6 +9552,74 @@ export default function ChatPage() {
                 </section>
 
                 <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4 sm:p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium text-slate-100">Sessions & devices</p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Review your active devices and revoke all sessions instantly.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void loadAccountSessions();
+                        }}
+                        disabled={loadingAccountSessions || revokingAllSessions}
+                        className="rounded-xl border border-slate-700/80 bg-slate-900/85 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
+                      >
+                        {loadingAccountSessions ? "Refreshing..." : "Refresh sessions"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void handleRevokeAllSessions();
+                        }}
+                        disabled={revokingAllSessions || loadingAccountSessions}
+                        className="rounded-xl border border-red-300/35 bg-red-500/10 px-4 py-2 text-sm font-medium text-red-100 transition hover:bg-red-500/20 disabled:opacity-60"
+                      >
+                        {revokingAllSessions ? "Logging out..." : "Log out all sessions"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {!sessionsFeatureAvailable ? (
+                    <p className="mt-3 text-xs text-amber-200/85">
+                      Session listing is temporarily unavailable on this environment.
+                    </p>
+                  ) : (
+                    <div className="mt-3 max-h-56 space-y-2 overflow-y-auto pr-1">
+                      {loadingAccountSessions ? (
+                        <p className="text-xs text-slate-400">Loading sessions...</p>
+                      ) : accountSessions.length === 0 ? (
+                        <p className="text-xs text-slate-500">No active sessions found.</p>
+                      ) : (
+                        accountSessions.map((sessionEntry) => (
+                          <div
+                            key={sessionEntry.id}
+                            className="rounded-xl border border-slate-800 bg-slate-950/65 p-3"
+                          >
+                            <p className="text-sm font-medium text-slate-100">
+                              {sessionEntry.device_label}
+                              {sessionEntry.is_current ? " | Current session" : ""}
+                            </p>
+                            <p className="mt-1 text-xs text-slate-400">
+                              {sessionEntry.is_active ? "Active" : "Expired"}
+                              {" | "}IP: {sessionEntry.ip ?? "-"}
+                              {sessionEntry.factor_id ? " | MFA enabled" : ""}
+                            </p>
+                            <p className="mt-1 text-[11px] text-slate-500">
+                              Last seen:{" "}
+                              {formatMessageTimestamp(sessionEntry.last_seen_at) || "-"}
+                            </p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </section>
+
+                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4 sm:p-5">
                   <p className="text-sm font-medium text-slate-100">Subscription</p>
                   <p className="mt-1 text-xs text-slate-400">
                     {hasActiveSubscription
@@ -8336,6 +9690,93 @@ export default function ChatPage() {
                           {openingBillingPortal ? "Opening..." : "Manage payment method"}
                         </button>
                       </>
+                    )}
+                  </div>
+                </section>
+
+                <section className="rounded-2xl border border-slate-800/90 bg-slate-900/75 p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium text-slate-100">Invoice history</p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Download PDF receipts and open hosted invoices.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void loadBillingInvoices({ sync: true });
+                      }}
+                      disabled={loadingBillingInvoices}
+                      className="rounded-xl border border-slate-700/80 bg-slate-900/85 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
+                    >
+                      {loadingBillingInvoices ? "Refreshing..." : "Refresh invoices"}
+                    </button>
+                  </div>
+
+                  <div className="mt-3 max-h-56 space-y-2 overflow-y-auto pr-1">
+                    {loadingBillingInvoices ? (
+                      <p className="text-xs text-slate-400">Loading invoices...</p>
+                    ) : billingInvoices.length === 0 ? (
+                      <p className="text-xs text-slate-500">No invoices available yet.</p>
+                    ) : (
+                      billingInvoices.map((invoice) => {
+                        const billedAmount =
+                          typeof invoice.amount_paid_cents === "number" &&
+                          invoice.amount_paid_cents > 0
+                            ? invoice.amount_paid_cents
+                            : invoice.amount_due_cents;
+
+                        return (
+                          <div
+                            key={invoice.id}
+                            className="rounded-xl border border-slate-800 bg-slate-950/65 p-3"
+                          >
+                            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                              <div>
+                                <p className="text-sm font-medium text-slate-100">
+                                  {invoice.provider_invoice_id ?? "Invoice"}
+                                </p>
+                                <p className="mt-1 text-xs text-slate-400">
+                                  {formatPlanPrice(billedAmount, invoice.currency)}
+                                  {" | "}
+                                  {invoice.status ?? "unknown"}
+                                </p>
+                                <p className="mt-1 text-[11px] text-slate-500">
+                                  {formatMessageTimestamp(invoice.period_end ?? invoice.created_at) ||
+                                    "-"}
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                {invoice.hosted_invoice_url && (
+                                  <a
+                                    href={invoice.hosted_invoice_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900/85 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100"
+                                  >
+                                    Open invoice
+                                  </a>
+                                )}
+                                {(invoice.invoice_pdf_url || invoice.provider_invoice_id) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void handleDownloadInvoicePdf(invoice);
+                                    }}
+                                    disabled={downloadingInvoiceId === invoice.id}
+                                    className="inline-flex items-center justify-center rounded-lg border border-emerald-300/45 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-100 transition hover:bg-emerald-500/25 disabled:opacity-60"
+                                  >
+                                    {downloadingInvoiceId === invoice.id
+                                      ? "Downloading..."
+                                      : "Download PDF"}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })
                     )}
                   </div>
                 </section>
@@ -8800,6 +10241,12 @@ export default function ChatPage() {
     </main>
   );
 }
+
+
+
+
+
+
 
 
 

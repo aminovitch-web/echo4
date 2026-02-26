@@ -23,6 +23,7 @@ const connectSrcValues = [
   "'self'",
   "https://api.stripe.com",
   "https://js.stripe.com",
+  "https://challenges.cloudflare.com",
   supabaseOrigin,
   supabaseWssOrigin,
   !isProduction ? "http://localhost:*" : null,
@@ -36,6 +37,7 @@ const scriptSrcValues = [
   "'unsafe-inline'",
   !isProduction ? "'unsafe-eval'" : null,
   "https://js.stripe.com",
+  "https://challenges.cloudflare.com",
 ].filter((value): value is string => Boolean(value));
 
 const cspDirectives = [
@@ -49,7 +51,7 @@ const cspDirectives = [
   `script-src ${scriptSrcValues.join(" ")}`,
   "style-src 'self' 'unsafe-inline'",
   `connect-src ${connectSrcValues.join(" ")}`,
-  "frame-src https://js.stripe.com https://hooks.stripe.com",
+  "frame-src https://js.stripe.com https://hooks.stripe.com https://challenges.cloudflare.com",
   "form-action 'self' https://checkout.stripe.com",
 ];
 

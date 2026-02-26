@@ -5,6 +5,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import OAuthProviderButton from "@/components/oauth-provider-button";
+import TurnstileWidget from "@/components/turnstile-widget";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -14,6 +15,10 @@ export default function SignupPage() {
   const [loading, setLoading] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetSignal, setCaptchaResetSignal] = useState(0);
+  const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ?? "";
+  const captchaRequired = turnstileSiteKey.length > 0;
 
   const resolveRedirectUrl = () => {
     if (typeof window !== "undefined") {
@@ -72,15 +77,25 @@ export default function SignupPage() {
     setSuccessMessage("");
     setErrorMessage("");
 
+    if (captchaRequired && !captchaToken) {
+      setErrorMessage("Please complete the captcha challenge.");
+      setLoading(false);
+      return;
+    }
+
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
         emailRedirectTo: resolveRedirectUrl(),
+        captchaToken: captchaToken ?? undefined,
       },
     });
 
     if (error) {
+      if (captchaRequired) {
+        setCaptchaResetSignal((current) => current + 1);
+      }
       setErrorMessage(error.message);
       setLoading(false);
       return;
@@ -213,6 +228,13 @@ export default function SignupPage() {
                 className="input-base w-full rounded-xl px-4 py-3 text-sm transition"
               />
             </div>
+
+            <TurnstileWidget
+              siteKey={turnstileSiteKey}
+              onTokenChange={setCaptchaToken}
+              onError={setErrorMessage}
+              resetSignal={captchaResetSignal}
+            />
 
             <button
               type="submit"

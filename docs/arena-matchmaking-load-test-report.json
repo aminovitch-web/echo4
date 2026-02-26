@@ -1,0 +1,93 @@
+{
+  "generatedAt": "2026-02-26T13:28:04.760Z",
+  "durationMs": 25014.574399999998,
+  "scenarios": [
+    {
+      "name": "quiz_100_burst",
+      "users": 100,
+      "mode": "quiz",
+      "concurrency": 100,
+      "fallbackModeUsed": false,
+      "success": 100,
+      "errors": 0,
+      "createdRooms": 53,
+      "claimedRooms": 47,
+      "uniqueRooms": 53,
+      "pairedRooms": 47,
+      "waitingRooms": 6,
+      "matchedRooms": 47,
+      "activeRooms": 0,
+      "revealingRooms": 0,
+      "finishedRooms": 0,
+      "abandonedRooms": 0,
+      "latencyMs": {
+        "avg": 1788.5983339999998,
+        "p50": 1523.891999999998,
+        "p95": 4877.9418000000005,
+        "p99": 4914.558200000001,
+        "max": 4914.558200000001
+      },
+      "errorSamples": []
+    },
+    {
+      "name": "flag_200_burst",
+      "users": 200,
+      "mode": "flag",
+      "concurrency": 200,
+      "fallbackModeUsed": false,
+      "success": 200,
+      "errors": 0,
+      "createdRooms": 117,
+      "claimedRooms": 83,
+      "uniqueRooms": 117,
+      "pairedRooms": 83,
+      "waitingRooms": 34,
+      "matchedRooms": 83,
+      "activeRooms": 0,
+      "revealingRooms": 0,
+      "finishedRooms": 0,
+      "abandonedRooms": 0,
+      "latencyMs": {
+        "avg": 4222.339701499999,
+        "p50": 4120.918099999999,
+        "p95": 8066.638299999999,
+        "p99": 8132.2932,
+        "max": 8134.456900000001
+      },
+      "errorSamples": []
+    },
+    {
+      "name": "mixed_500_burst",
+      "users": 500,
+      "mode": "mixed",
+      "concurrency": 500,
+      "fallbackModeUsed": false,
+      "success": 200,
+      "errors": 300,
+      "createdRooms": 101,
+      "claimedRooms": 99,
+      "uniqueRooms": 101,
+      "pairedRooms": 99,
+      "waitingRooms": 2,
+      "matchedRooms": 99,
+      "activeRooms": 0,
+      "revealingRooms": 0,
+      "finishedRooms": 0,
+      "abandonedRooms": 0,
+      "latencyMs": {
+        "avg": 8853.567979800004,
+        "p50": 10741.5233,
+        "p95": 10779.1355,
+        "p99": 10783.145300000004,
+        "max": 10783.849600000001
+      },
+      "errorSamples": [
+        "arena_claim_waiting_room_atomic failed: TypeError: fetch failed",
+        "arena_claim_waiting_room_atomic failed: TypeError: fetch failed",
+        "create waiting room failed: TypeError: fetch failed",
+        "arena_claim_waiting_room_atomic failed: TypeError: fetch failed",
+        "create waiting room failed: TypeError: fetch failed"
+      ]
+    }
+  ]
+}
