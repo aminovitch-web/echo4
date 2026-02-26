@@ -73,10 +73,6 @@ export default function Home() {
             Start free, then upgrade for full-speed, full-context AI conversations built for
             serious daily work.
           </p>
-          <p className="relative mt-6 text-sm opacity-80">
-            Trusted by thousands of users &bull; Secure &bull; Context-aware sessions
-          </p>
-
           <div className="relative mt-8 flex flex-wrap gap-3">
             <Link
               href="/signup"
