@@ -46,12 +46,13 @@ export default function LoginPage() {
   };
 
   const resolveRedirectUrl = () => {
-    if (typeof window !== "undefined") {
-      return `${window.location.origin}/chat`;
+    const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
+    if (configuredAppUrl && /^https?:\/\//i.test(configuredAppUrl)) {
+      return `${configuredAppUrl.replace(/\/$/, "")}/chat`;
     }
 
-    if (process.env.NEXT_PUBLIC_APP_URL) {
-      return `${process.env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "")}/chat`;
+    if (typeof window !== "undefined") {
+      return `${window.location.origin}/chat`;
     }
 
     return undefined;
