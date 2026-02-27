@@ -43,6 +43,10 @@ body {
   font-family: var(--font-geist-sans), "Segoe UI", sans-serif;
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 .app-shell {
   min-height: calc(100vh - 7.5rem);
   padding: 1.25rem;
@@ -136,6 +140,18 @@ body {
   animation: primaryCtaGlow 4.6s ease-in-out infinite;
 }
 
+.hero-live-dot {
+  animation: liveDotPulse 2.2s ease-in-out infinite;
+}
+
+.arena-mini-card {
+  animation: miniCardFloat 5.8s ease-in-out infinite;
+}
+
+.hero-mini-progress {
+  animation: miniProgressPulse 2.8s ease-in-out infinite;
+}
+
 .feature-card-premium {
   transition:
     transform 220ms ease,
@@ -176,6 +192,40 @@ body {
   background: linear-gradient(90deg, rgba(138, 255, 191, 0) 0%, rgba(138, 255, 191, 0.8) 50%, rgba(138, 255, 191, 0) 100%);
 }
 
+.arena-mode-button {
+  transition:
+    transform 220ms ease,
+    box-shadow 220ms ease,
+    border-color 220ms ease,
+    background-color 220ms ease;
+}
+
+.arena-mode-button:hover {
+  transform: translateY(-1px);
+}
+
+.arena-shot-frame {
+  box-shadow: 0 0 0 rgba(126, 99, 255, 0);
+  transition: box-shadow 260ms ease, transform 260ms ease;
+}
+
+.arena-shot-frame:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 0 26px rgba(126, 99, 255, 0.22);
+}
+
+.arena-shot-fade {
+  animation: arenaShotFadeIn 320ms ease;
+}
+
+.arena-score-badge {
+  animation: arenaBadgePulse 3s ease-in-out infinite;
+}
+
+.arena-cta-highlight {
+  animation: arenaCtaGlow 4.4s ease-in-out infinite;
+}
+
 .logo-mark {
   border: 1px solid rgba(138, 255, 191, 0.4);
   background: linear-gradient(135deg, rgba(138, 255, 191, 0.35) 0%, rgba(119, 86, 59, 0.3) 100%);
@@ -202,5 +252,79 @@ body {
   }
   100% {
     box-shadow: 0 0 0 rgba(138, 255, 191, 0);
+  }
+}
+
+@keyframes liveDotPulse {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+}
+
+@keyframes miniCardFloat {
+  0% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+
+@keyframes miniProgressPulse {
+  0% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0.55;
+  }
+}
+
+@keyframes arenaShotFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(1.01);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes arenaBadgePulse {
+  0% {
+    box-shadow: 0 0 0 rgba(139, 92, 246, 0);
+  }
+  50% {
+    box-shadow: 0 0 18px rgba(139, 92, 246, 0.36);
+  }
+  100% {
+    box-shadow: 0 0 0 rgba(139, 92, 246, 0);
+  }
+}
+
+@keyframes arenaCtaGlow {
+  0% {
+    box-shadow: 0 0 0 rgba(125, 211, 252, 0);
+  }
+  50% {
+    box-shadow: 0 0 20px rgba(125, 211, 252, 0.26);
+  }
+  100% {
+    box-shadow: 0 0 0 rgba(125, 211, 252, 0);
   }
 }

@@ -174,24 +174,23 @@ export default function LoginPage() {
           <div className="absolute -left-16 bottom-10 h-40 w-40 rounded-full bg-[var(--highlight-soft)] blur-3xl" />
 
           <p className="relative text-xs font-semibold uppercase tracking-[0.2em] text-[#dcfce9]">
-            Welcome to EkoAI
+            Welcome back
           </p>
           <h1 className="relative mt-4 max-w-2xl text-4xl font-semibold leading-tight sm:text-5xl">
-            Your AI conversations, powered by GPT-4o
+            Welcome back to EkoAI
           </h1>
           <p className="relative mt-5 max-w-xl text-base text-[#d8efe0]">
-            Collaborate faster, keep context across sessions, and turn prompts into
-            production-ready output in one focused workspace.
+            Structured intelligence and real competition in EkoArena.
           </p>
-          <p className="relative mt-6 text-sm opacity-80">
-            Trusted by thousands of users &bull; Secure &bull; Context-aware sessions
+          <p className="relative mt-3 max-w-xl text-sm text-[#d8efe0]/85">
+            Continue your focused workspace and jump back into live duels.
           </p>
           <div className="relative mt-8 grid gap-3 text-sm sm:grid-cols-2">
             <div className="rounded-xl border border-[#89eab7]/40 bg-[#173026]/55 px-4 py-3">
-              Context-aware chat threads
+              Structured conversations
             </div>
             <div className="rounded-xl border border-[#89eab7]/40 bg-[#173026]/55 px-4 py-3">
-              Secure workspace memory
+              Competitive EkoArena duels
             </div>
           </div>
         </article>
@@ -300,6 +299,13 @@ export default function LoginPage() {
               {errorMessage}
             </p>
           )}
+
+          <p className="mt-6 text-sm text-[var(--muted)]">
+            New here?{" "}
+            <Link href="/signup" className="font-semibold text-[var(--primary)] hover:text-[var(--primary-hover)]">
+              Start free in seconds.
+            </Link>
+          </p>
         </section>
       </section>
     </main>

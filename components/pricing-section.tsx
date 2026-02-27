@@ -23,7 +23,12 @@ type CreditPack = {
 };
 
 const FREE_TRIAL_MESSAGES = 10;
-const REGULAR_ARENA_BULLET = "Includes unlimited EkoArena battles";
+const DISCOVERY_ARENA_BULLET = "Arena trial: 1 duel only";
+const REGULAR_ARENA_BULLETS = [
+  "Includes unlimited EkoArena battles",
+  "Ranked ladder and match history",
+  "Full multiplayer access",
+];
 const DISCOVERY_FEATURES_FALLBACK = [
   "Great for discovering the platform",
   "Natural and human-like AI",
@@ -55,10 +60,13 @@ const parseFeatures = (value: unknown): string[] => {
 
 const normalizePlanFeatures = (planId: string, features: string[]) => {
   if (planId.toLowerCase() === "regular") {
-    const hasArenaBullet = features.some(
-      (feature) => feature.toLowerCase() === REGULAR_ARENA_BULLET.toLowerCase()
+    const missingRegularBullets = REGULAR_ARENA_BULLETS.filter(
+      (expected) =>
+        !features.some((feature) => feature.toLowerCase() === expected.toLowerCase())
     );
-    return hasArenaBullet ? features : [...features, REGULAR_ARENA_BULLET];
+    return missingRegularBullets.length > 0
+      ? [...features, ...missingRegularBullets]
+      : features;
   }
 
   if (planId.toLowerCase() !== "discovery") {
@@ -66,7 +74,11 @@ const normalizePlanFeatures = (planId: string, features: string[]) => {
   }
 
   const filtered = features.filter((feature) => !/\b(gpt-?4|4o)\b/i.test(feature));
-  return filtered.length > 0 ? filtered : DISCOVERY_FEATURES_FALLBACK;
+  const baseFeatures = filtered.length > 0 ? filtered : DISCOVERY_FEATURES_FALLBACK;
+  const hasTrialLimit = baseFeatures.some(
+    (feature) => feature.toLowerCase() === DISCOVERY_ARENA_BULLET.toLowerCase()
+  );
+  return hasTrialLimit ? baseFeatures : [...baseFeatures, DISCOVERY_ARENA_BULLET];
 };
 
 const formatMoney = (priceCents: number | null, currency: string | null) => {
@@ -545,10 +557,19 @@ export default function PricingSection({
   return (
     <section
       id={mode === "page" ? "pricing" : undefined}
-      className={mode === "page" ? "mt-10" : "mt-0"}
+      className={mode === "page" ? "mt-10 scroll-mt-28" : "mt-0"}
     >
       {showHeader && (
         <div className="mb-8 text-center">
+          {showPlans && (
+            <p
+              className={`text-sm font-semibold ${
+                mode === "modal" ? "text-emerald-100" : "text-[var(--primary)]"
+              }`}
+            >
+              Unlock the full Arena experience.
+            </p>
+          )}
           <p
             className={`text-xs font-semibold uppercase tracking-[0.16em] ${
               mode === "modal" ? "text-emerald-200/80" : "text-[var(--accent)]"
@@ -582,7 +603,8 @@ export default function PricingSection({
                   : "border-emerald-500/35 bg-emerald-50/80 text-emerald-900"
               }`}
             >
-              Free trial: {FREE_TRIAL_MESSAGES} messages to explore the experience.
+              Free trial: {FREE_TRIAL_MESSAGES} messages to explore the experience. Free tier includes 1
+              EkoArena duel total.
             </div>
           )}
         </div>
@@ -634,8 +656,28 @@ export default function PricingSection({
             </div>
           )}
 
-          {mode === "page" && creditPacks.length > 0 && (
-            <div id="credit-packs" className="mt-10">
+          {mode === "page" && showPlans && (
+            <div className="mt-6 rounded-2xl border border-[var(--border)] bg-[var(--surface)]/85 p-4 shadow-[var(--shadow-soft)]">
+              <p className="text-sm font-semibold text-[var(--primary)]">Free vs Regular</p>
+              <div className="mt-3 grid gap-3 text-sm md:grid-cols-3">
+                <div className="rounded-xl border border-[var(--border)]/70 bg-[var(--surface-soft)]/65 p-3">
+                  <p className="text-xs uppercase tracking-[0.14em] text-[var(--accent)]">Arena access</p>
+                  <p className="mt-1 font-semibold text-[var(--foreground)]">1 duel total vs unlimited</p>
+                </div>
+                <div className="rounded-xl border border-[var(--border)]/70 bg-[var(--surface-soft)]/65 p-3">
+                  <p className="text-xs uppercase tracking-[0.14em] text-[var(--accent)]">Ranked ladder</p>
+                  <p className="mt-1 font-semibold text-[var(--foreground)]">Locked vs included</p>
+                </div>
+                <div className="rounded-xl border border-[var(--border)]/70 bg-[var(--surface-soft)]/65 p-3">
+                  <p className="text-xs uppercase tracking-[0.14em] text-[var(--accent)]">Match history</p>
+                  <p className="mt-1 font-semibold text-[var(--foreground)]">Locked vs included</p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {mode === "page" && (
+            <div id="credits" className="mt-10 scroll-mt-28">
               <div className="mb-4 text-center">
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--accent)]/90">
                   Need More Credits?
@@ -644,16 +686,22 @@ export default function PricingSection({
                   Add usage fuel without changing your subscription privileges.
                 </p>
               </div>
-              <div className="grid gap-4 md:grid-cols-3">
-                {creditPacks.map((pack) => (
-                  <CreditPackCard
-                    key={pack.id}
-                    pack={pack}
-                    choosing={checkoutPackId === pack.id}
-                    onChoose={handleChooseCreditPack}
-                  />
-                ))}
-              </div>
+              {creditPacks.length > 0 ? (
+                <div className="grid gap-4 md:grid-cols-3">
+                  {creditPacks.map((pack) => (
+                    <CreditPackCard
+                      key={pack.id}
+                      pack={pack}
+                      choosing={checkoutPackId === pack.id}
+                      onChoose={handleChooseCreditPack}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <p className="text-center text-sm text-[var(--muted)]">
+                  No credit packs configured yet.
+                </p>
+              )}
             </div>
           )}
         </>
