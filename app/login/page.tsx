@@ -180,10 +180,10 @@ export default function LoginPage() {
             Welcome back to EkoAI
           </h1>
           <p className="relative mt-5 max-w-xl text-base text-[#d8efe0]">
-            Structured intelligence and real competition in EkoArena.
+            Structured chat and competitive arena in one workspace.
           </p>
           <p className="relative mt-3 max-w-xl text-sm text-[#d8efe0]/85">
-            Continue your focused workspace and jump back into live duels.
+            Continue your workflow and jump back into EkoArena when you want pressure.
           </p>
           <div className="relative mt-8 grid gap-3 text-sm sm:grid-cols-2">
             <div className="rounded-xl border border-[#89eab7]/40 bg-[#173026]/55 px-4 py-3">

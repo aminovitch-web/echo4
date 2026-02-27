@@ -11,6 +11,7 @@ type AppChromeProps = {
 
 const LANDING_ANCHORS = [
   { id: "why", label: "Why EkoAI" },
+  { id: "chat", label: "Chat Workspace" },
   { id: "arena", label: "EkoArena" },
   { id: "pricing", label: "Pricing" },
   { id: "credits", label: "Credits" },

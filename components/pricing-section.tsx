@@ -567,7 +567,7 @@ export default function PricingSection({
                 mode === "modal" ? "text-emerald-100" : "text-[var(--primary)]"
               }`}
             >
-              Unlock the full Arena experience.
+              Unlock the full EkoAI experience.
             </p>
           )}
           <p
