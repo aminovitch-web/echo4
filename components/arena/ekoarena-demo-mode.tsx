@@ -142,7 +142,7 @@ export default function EkoArenaDemoMode({ view }: EkoArenaDemoModeProps) {
                 EkoArena Demo
               </p>
               <h1 className="mt-2 text-3xl font-semibold text-slate-50">
-                High Quality Marketing Preview
+                EkoArena Live Preview
               </h1>
               <p className="mt-2 text-sm text-slate-300">
                 Demo mode is deterministic. Live matchmaking is disabled.
