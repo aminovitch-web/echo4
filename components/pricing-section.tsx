@@ -23,6 +23,7 @@ type CreditPack = {
 };
 
 const FREE_TRIAL_MESSAGES = 10;
+const REGULAR_ARENA_BULLET = "Includes unlimited Arena battles";
 const DISCOVERY_FEATURES_FALLBACK = [
   "Great for discovering the platform",
   "Natural and human-like AI",
@@ -53,6 +54,13 @@ const parseFeatures = (value: unknown): string[] => {
 };
 
 const normalizePlanFeatures = (planId: string, features: string[]) => {
+  if (planId.toLowerCase() === "regular") {
+    const hasArenaBullet = features.some(
+      (feature) => feature.toLowerCase() === REGULAR_ARENA_BULLET.toLowerCase()
+    );
+    return hasArenaBullet ? features : [...features, REGULAR_ARENA_BULLET];
+  }
+
   if (planId.toLowerCase() !== "discovery") {
     return features;
   }
@@ -113,11 +121,15 @@ function PlanCard({ plan, featured, choosing, mode, onChoose }: PlanCardProps) {
 
   return (
     <article
-      className={`relative flex h-full flex-col overflow-hidden rounded-3xl border p-6 md:p-7 ${
+      className={`relative flex h-full flex-col overflow-hidden rounded-3xl border p-6 md:p-7 hover:-translate-y-1 hover:scale-[1.01] ${
         featured
-          ? "border-emerald-300/55 bg-[linear-gradient(165deg,rgba(31,56,43,0.98)_0%,rgba(35,64,49,0.98)_100%)] text-[#ecf7ef] shadow-[0_24px_56px_rgba(22,50,37,0.28)] ring-1 ring-emerald-300/35"
-          : "border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-soft)] transition duration-200 hover:-translate-y-1 hover:shadow-[var(--shadow-card)]"
+          ? "border-emerald-300/55 bg-[linear-gradient(165deg,rgba(31,56,43,0.98)_0%,rgba(35,64,49,0.98)_100%)] text-[#ecf7ef] shadow-[0_24px_56px_rgba(22,50,37,0.28)] ring-1 ring-emerald-300/35 hover:shadow-[0_30px_60px_rgba(22,50,37,0.34)]"
+          : "border-[var(--border)] bg-[var(--surface)] shadow-[var(--shadow-soft)] hover:shadow-[var(--shadow-card)]"
       }`}
+      style={{
+        transition:
+          "transform 240ms ease, box-shadow 240ms ease, border-color 240ms ease",
+      }}
     >
       <div
         className={`pointer-events-none absolute inset-0 ${
@@ -146,10 +158,19 @@ function PlanCard({ plan, featured, choosing, mode, onChoose }: PlanCardProps) {
             </p>
           </div>
 
-          {featured && (
-            <span className="rounded-full border border-emerald-200/45 bg-emerald-300/20 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.1em] text-emerald-50">
-              Most Popular
-            </span>
+          {(featured || plan.id === "regular") && (
+            <div className="flex flex-col items-end gap-2">
+              {featured && (
+                <span className="rounded-full border border-emerald-200/45 bg-emerald-300/20 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.1em] text-emerald-50">
+                  Most Popular
+                </span>
+              )}
+              {plan.id === "regular" && (
+                <span className="rounded-full border border-emerald-200/45 bg-emerald-300/20 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.1em] text-emerald-50">
+                  Best for competitive users
+                </span>
+              )}
+            </div>
           )}
         </div>
 
