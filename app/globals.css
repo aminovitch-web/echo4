@@ -25,6 +25,7 @@
   --success-border: #b8cfbb;
   --shadow-soft: 0 14px 32px rgba(24, 40, 30, 0.09);
   --shadow-card: 0 26px 48px rgba(24, 40, 30, 0.13);
+  --ease-premium: cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
 @theme inline {
@@ -58,9 +59,11 @@ html {
 
 .landing-violet-shift {
   background:
-    radial-gradient(circle at 78% 88%, rgba(122, 70, 255, 0.35) 0%, rgba(122, 70, 255, 0) 38%),
-    radial-gradient(circle at 14% 86%, rgba(116, 56, 214, 0.25) 0%, rgba(116, 56, 214, 0) 45%),
-    linear-gradient(180deg, rgba(3, 9, 23, 0) 26%, rgba(8, 6, 24, 0.58) 56%, rgba(8, 6, 24, 0.18) 92%);
+    radial-gradient(circle at 78% 82%, rgba(131, 88, 255, 0.44) 0%, rgba(131, 88, 255, 0) 42%),
+    radial-gradient(circle at 18% 88%, rgba(103, 63, 214, 0.3) 0%, rgba(103, 63, 214, 0) 48%),
+    linear-gradient(180deg, rgba(3, 9, 23, 0) 22%, rgba(8, 7, 26, 0.62) 56%, rgba(8, 7, 26, 0.14) 94%);
+  filter: saturate(1.1) blur(0.5px);
+  transition: opacity 820ms var(--ease-premium), filter 820ms var(--ease-premium);
 }
 
 .app-card {
@@ -136,15 +139,29 @@ html {
 .landing-cta {
   box-shadow: 0 0 0 rgba(138, 255, 191, 0);
   transition:
-    transform 220ms ease,
-    box-shadow 220ms ease,
-    background-color 220ms ease,
-    border-color 220ms ease;
+    transform 220ms var(--ease-premium),
+    box-shadow 220ms var(--ease-premium),
+    background-color 220ms var(--ease-premium),
+    border-color 220ms var(--ease-premium);
 }
 
 .landing-cta:hover {
   transform: translateY(-1px);
   box-shadow: 0 0 18px rgba(138, 255, 191, 0.18);
+}
+
+.landing-cta:active,
+.btn-primary:active,
+.btn-secondary:active {
+  transform: translateY(0) scale(0.985);
+}
+
+.landing-cta:focus-visible,
+.btn-primary:focus-visible,
+.btn-secondary:focus-visible,
+.input-base:focus-visible {
+  outline: 2px solid rgba(138, 255, 191, 0.55);
+  outline-offset: 2px;
 }
 
 .landing-cta-primary {
@@ -159,15 +176,20 @@ html {
   animation: miniCardFloat 5.8s ease-in-out infinite;
 }
 
+.workspace-mini-card {
+  animation: workspaceCardFloat 6.6s ease-in-out infinite;
+  box-shadow: 0 0 0 rgba(138, 255, 191, 0.1), 0 20px 38px rgba(6, 16, 12, 0.35);
+}
+
 .hero-mini-progress {
   animation: miniProgressPulse 2.8s ease-in-out infinite;
 }
 
 .feature-card-premium {
   transition:
-    transform 220ms ease,
-    box-shadow 220ms ease,
-    border-color 220ms ease;
+    transform 220ms var(--ease-premium),
+    box-shadow 220ms var(--ease-premium),
+    border-color 220ms var(--ease-premium);
 }
 
 .feature-card-premium:hover {
@@ -179,7 +201,7 @@ html {
 .reveal-on-scroll {
   opacity: 0;
   transform: translateY(16px);
-  transition: opacity 520ms ease, transform 520ms ease;
+  transition: opacity 560ms var(--ease-premium), transform 560ms var(--ease-premium);
 }
 
 .reveal-on-scroll.is-visible {
@@ -205,10 +227,10 @@ html {
 
 .arena-mode-button {
   transition:
-    transform 220ms ease,
-    box-shadow 220ms ease,
-    border-color 220ms ease,
-    background-color 220ms ease;
+    transform 220ms var(--ease-premium),
+    box-shadow 220ms var(--ease-premium),
+    border-color 220ms var(--ease-premium),
+    background-color 220ms var(--ease-premium);
 }
 
 .arena-mode-button:hover {
@@ -217,7 +239,7 @@ html {
 
 .arena-shot-frame {
   box-shadow: 0 0 0 rgba(126, 99, 255, 0);
-  transition: box-shadow 260ms ease, transform 260ms ease;
+  transition: box-shadow 260ms var(--ease-premium), transform 260ms var(--ease-premium);
 }
 
 .arena-shot-frame:hover {
@@ -237,10 +259,26 @@ html {
   animation: arenaCtaGlow 4.4s ease-in-out infinite;
 }
 
+.arena-cinematic-shell {
+  transition:
+    transform 820ms var(--ease-premium),
+    box-shadow 820ms var(--ease-premium),
+    border-color 820ms var(--ease-premium);
+  box-shadow: 0 0 34px rgba(109, 76, 255, 0.16);
+}
+
+.arena-cinematic-content {
+  transition: opacity 680ms var(--ease-premium), transform 680ms var(--ease-premium);
+}
+
 .chat-shot-frame {
   border-color: rgba(148, 163, 184, 0.38);
   box-shadow: 0 0 0 rgba(56, 189, 248, 0);
-  transition: box-shadow 260ms ease, transform 260ms ease;
+  transform-style: preserve-3d;
+  transition:
+    box-shadow 260ms var(--ease-premium),
+    transform 260ms var(--ease-premium),
+    border-color 260ms var(--ease-premium);
 }
 
 .chat-shot-frame:hover {
@@ -250,6 +288,18 @@ html {
 
 .chat-shot-fade {
   animation: chatShotFadeIn 320ms ease;
+}
+
+.chat-shot-stage {
+  perspective: 1200px;
+}
+
+.pricing-popular-badge {
+  animation: pricingBadgePulse 3.4s ease-in-out infinite;
+}
+
+.pricing-competitive-badge {
+  animation: pricingCompetitivePulse 4.1s ease-in-out infinite;
 }
 
 .logo-mark {
@@ -296,6 +346,30 @@ html {
   }
 }
 
+@keyframes pricingBadgePulse {
+  0% {
+    box-shadow: 0 0 0 rgba(110, 231, 183, 0);
+  }
+  50% {
+    box-shadow: 0 0 16px rgba(110, 231, 183, 0.2);
+  }
+  100% {
+    box-shadow: 0 0 0 rgba(110, 231, 183, 0);
+  }
+}
+
+@keyframes pricingCompetitivePulse {
+  0% {
+    box-shadow: 0 0 0 rgba(167, 243, 208, 0);
+  }
+  50% {
+    box-shadow: 0 0 12px rgba(167, 243, 208, 0.18);
+  }
+  100% {
+    box-shadow: 0 0 0 rgba(167, 243, 208, 0);
+  }
+}
+
 @keyframes miniCardFloat {
   0% {
     transform: translateY(0);
@@ -317,6 +391,21 @@ html {
   }
   100% {
     opacity: 0.55;
+  }
+}
+
+@keyframes workspaceCardFloat {
+  0% {
+    transform: translateY(0);
+    box-shadow: 0 0 0 rgba(138, 255, 191, 0.08), 0 20px 38px rgba(6, 16, 12, 0.34);
+  }
+  50% {
+    transform: translateY(-6px);
+    box-shadow: 0 0 18px rgba(138, 255, 191, 0.12), 0 22px 42px rgba(6, 16, 12, 0.4);
+  }
+  100% {
+    transform: translateY(0);
+    box-shadow: 0 0 0 rgba(138, 255, 191, 0.08), 0 20px 38px rgba(6, 16, 12, 0.34);
   }
 }
 
@@ -363,5 +452,11 @@ html {
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .chat-shot-frame {
+    transform: none !important;
   }
 }

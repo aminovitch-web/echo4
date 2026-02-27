@@ -142,10 +142,10 @@ export default function EkoArenaDemoMode({ view }: EkoArenaDemoModeProps) {
                 EkoArena Demo
               </p>
               <h1 className="mt-2 text-3xl font-semibold text-slate-50">
-                EkoArena Live Preview
+                EkoArena Preview
               </h1>
               <p className="mt-2 text-sm text-slate-300">
-                Demo mode is deterministic. Live matchmaking is disabled.
+                Demo mode is deterministic. Matchmaking is disabled.
               </p>
             </div>
             <div className="rounded-xl border border-slate-700/80 bg-slate-950/80 px-4 py-3">

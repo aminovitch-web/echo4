@@ -25,7 +25,7 @@ type CreditPack = {
 const FREE_TRIAL_MESSAGES = 10;
 const DISCOVERY_ARENA_BULLET = "Arena trial: 1 duel only";
 const REGULAR_ARENA_BULLETS = [
-  "Includes unlimited EkoArena battles",
+  "Full competitive access to EkoArena",
   "Ranked ladder and match history",
   "Full multiplayer access",
 ];
@@ -173,12 +173,12 @@ function PlanCard({ plan, featured, choosing, mode, onChoose }: PlanCardProps) {
           {(featured || plan.id === "regular") && (
             <div className="flex flex-col items-end gap-2">
               {featured && (
-                <span className="rounded-full border border-emerald-200/45 bg-emerald-300/20 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.1em] text-emerald-50">
+                <span className="pricing-popular-badge rounded-full border border-emerald-200/45 bg-emerald-300/20 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.1em] text-emerald-50">
                   Most Popular
                 </span>
               )}
               {plan.id === "regular" && (
-                <span className="rounded-full border border-emerald-200/45 bg-emerald-300/20 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.1em] text-emerald-50">
+                <span className="pricing-competitive-badge rounded-full border border-emerald-200/45 bg-emerald-300/20 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.1em] text-emerald-50">
                   Best for competitive users
                 </span>
               )}

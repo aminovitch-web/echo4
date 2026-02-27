@@ -7,7 +7,7 @@ import PricingSection from "@/components/pricing-section";
 import { supabase } from "@/lib/supabase";
 
 type ArenaShowcaseMode = "quiz" | "flag" | "ladder" | "review";
-type ChatShowcaseMode = "workout" | "translation" | "critique" | "summary";
+type ChatShowcaseMode = "saas_analysis" | "advanced_structuring" | "thinking_clarity" | "brutal_ui";
 
 const ARENA_SHOWCASE: Array<{
   id: ArenaShowcaseMode;
@@ -70,70 +70,174 @@ const WHY_EKOAI_CARDS = [
 const CHAT_SHOWCASE: Array<{
   id: ChatShowcaseMode;
   label: string;
-  title: string;
+  promptTitle: string;
   userPrompt: string;
-  aiResponse: string;
-  bullets?: string[];
+  assistantLead: string;
+  sections: Array<{
+    title: string;
+    points: string[];
+  }>;
 }> = [
   {
-    id: "workout",
-    label: "Workout Plan",
-    title: "Example conversations",
-    userPrompt: "Build a 4 day workout plan for strength and mobility in 45 minutes.",
-    aiResponse: "Here is a structured weekly split with progression and recovery notes.",
-    bullets: [
-      "Day 1 and Day 3 focus on compound strength",
-      "Day 2 and Day 4 focus on mobility and conditioning",
-      "Progress load weekly and keep one deload week every fifth week",
+    id: "saas_analysis",
+    label: "Critical SaaS Analysis",
+    promptTitle: "Example conversations",
+    userPrompt: "Analyze this SaaS landing page critically.",
+    assistantLead: "Here is a direct analysis with priority issues and practical fixes.",
+    sections: [
+      {
+        title: "UI and hierarchy",
+        points: [
+          "Hero value proposition is readable but lacks a clear emotional hook.",
+          "Primary CTA contrast is moderate, so urgency drops on first view.",
+          "Section hierarchy stays clean but card rhythm still feels template driven.",
+        ],
+      },
+      {
+        title: "Positioning weaknesses",
+        points: [
+          "Messaging explains features but does not clearly separate EkoAI from generic GPT wrappers.",
+          "Competitive value appears too late, so the differentiation hook arrives after attention drops.",
+        ],
+      },
+      {
+        title: "Market positioning adjustments",
+        points: [
+          "Lead with structured reasoning outcomes, then frame EkoArena as optional pressure mode.",
+          "Tighten copy for decision makers who care about clarity, speed, and execution quality.",
+        ],
+      },
     ],
   },
   {
-    id: "translation",
-    label: "Translation",
-    title: "Example conversations",
-    userPrompt: "Translate this product page from French to English with a premium tone.",
-    aiResponse:
-      "Translation complete. I kept the meaning, polished the structure, and aligned the tone.",
-    bullets: [
-      "Literal translation avoided for natural phrasing",
-      "Tone adapted for product marketing readability",
-      "Final output split by section for fast review",
+    id: "advanced_structuring",
+    label: "Advanced Structuring",
+    promptTitle: "Example conversations",
+    userPrompt: "Turn this messy meeting transcript into an actionable roadmap.",
+    assistantLead: "Roadmap generated with phases, milestones, owners, and deadlines.",
+    sections: [
+      {
+        title: "Phase 1 | Stabilize scope",
+        points: [
+          "Milestone: freeze requirements by Friday and align dependencies.",
+          "Owner: Product Lead.",
+          "Output: approved scope brief and risk map.",
+        ],
+      },
+      {
+        title: "Phase 2 | Build core",
+        points: [
+          "Milestone: integrated prototype in 14 days with blocker tracking.",
+          "Owner: Engineering Manager.",
+          "Output: alpha release and validation checklist.",
+        ],
+      },
+      {
+        title: "Phase 3 | Launch readiness",
+        points: [
+          "Milestone: complete QA, analytics instrumentation, and handoff.",
+          "Owner: Ops and Growth.",
+          "Output: go live checklist with accountable owners.",
+        ],
+      },
     ],
   },
   {
-    id: "critique",
-    label: "UI Critique",
-    title: "Example conversations",
-    userPrompt: "Review this dashboard screen and give precise UX fixes by priority.",
-    aiResponse:
-      "I identified top friction points and grouped fixes into quick wins and high impact redesigns.",
-    bullets: [
-      "Contrast and hierarchy issues listed with direct fixes",
-      "Navigation flow simplified with concrete component updates",
-      "Action plan includes effort and impact per change",
+    id: "thinking_clarity",
+    label: "Thinking Clarity",
+    promptTitle: "Example conversations",
+    userPrompt: "Explain this complex topic with progressive reasoning clarity.",
+    assistantLead: "I will layer the explanation from intuition to expert depth.",
+    sections: [
+      {
+        title: "Layer 1 | Intuition",
+        points: [
+          "Define the core concept in plain language with one concrete analogy.",
+          "Validate understanding before introducing technical depth.",
+        ],
+      },
+      {
+        title: "Layer 2 | Mechanism",
+        points: [
+          "Break the system into inputs, transformations, and outputs.",
+          "Show where state changes and why each step matters.",
+        ],
+      },
+      {
+        title: "Layer 3 | Expert depth",
+        points: [
+          "Add edge cases, failure modes, and implementation tradeoffs.",
+          "Close with a compact decision framework for practical use.",
+        ],
+      },
     ],
   },
   {
-    id: "summary",
-    label: "Bullet Summary",
-    title: "Example conversations",
-    userPrompt: "Summarize this technical meeting into concise bullet points for leadership.",
-    aiResponse:
-      "Summary generated with decisions, blockers, next steps, and owner assignments.",
-    bullets: [
-      "Key decisions extracted first",
-      "Risks and blockers separated from tactical details",
-      "Action items attached to owners and deadlines",
+    id: "brutal_ui",
+    label: "Brutal UI Critique",
+    promptTitle: "Example conversations",
+    userPrompt: "Brutally critique this product interface.",
+    assistantLead: "Sharp review below, focused on friction and cognitive load.",
+    sections: [
+      {
+        title: "Immediate friction",
+        points: [
+          "Primary action is visually diluted by nearby secondary controls.",
+          "First screen presents too many equal weight blocks, slowing decisions.",
+        ],
+      },
+      {
+        title: "Cognitive load",
+        points: [
+          "Grouping is shallow, so users must repeatedly rescan the interface.",
+          "Label tone shifts between technical and marketing language without structure.",
+        ],
+      },
+      {
+        title: "Concrete fixes",
+        points: [
+          "Promote one primary action per screen and demote secondary actions.",
+          "Rebuild hierarchy in this order: context, action, validation.",
+          "Reduce decorative noise and reserve emphasis for critical decisions only.",
+        ],
+      },
     ],
   },
 ];
+
+const CHAT_HIGHLIGHTS = [
+  {
+    title: "Structured responses",
+    text: "Clarity first outputs that remain usable under real workload pressure.",
+  },
+  {
+    title: "Organized sessions",
+    text: "Focused contexts that preserve signal and reduce decision fatigue.",
+  },
+  {
+    title: "Fast iteration",
+    text: "Tighter reasoning loops for quicker execution and cleaner outcomes.",
+  },
+];
+
+const CHAT_MODE_TILT_MAX_DEGREES = 5;
+
+const supportsDesktopTilt = () =>
+  typeof window !== "undefined" &&
+  window.matchMedia("(hover: hover) and (pointer: fine)").matches &&
+  window.innerWidth >= 1024;
+
+const clampUnit = (value: number) => Math.max(0, Math.min(1, value));
+
+const normalizeArenaObserverRatio = (ratio: number) => clampUnit(ratio * 1.42);
 
 export default function Home() {
   const router = useRouter();
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [activeShowcaseMode, setActiveShowcaseMode] = useState<ArenaShowcaseMode>("quiz");
-  const [activeChatMode, setActiveChatMode] = useState<ChatShowcaseMode>("workout");
+  const [activeChatMode, setActiveChatMode] = useState<ChatShowcaseMode>("saas_analysis");
   const [arenaBackgroundShift, setArenaBackgroundShift] = useState(0);
+  const [chatTilt, setChatTilt] = useState({ rotateX: 0, rotateY: 0 });
   const arenaSectionRef = useRef<HTMLElement | null>(null);
   const activeShowcase =
     ARENA_SHOWCASE.find((mode) => mode.id === activeShowcaseMode) ?? ARENA_SHOWCASE[0];
@@ -209,58 +313,55 @@ export default function Home() {
   }, [checkingAuth]);
 
   useEffect(() => {
-    if (checkingAuth) {
+    if (checkingAuth || !("IntersectionObserver" in window)) {
       return;
     }
 
-    let frame = 0;
-    const clamp = (value: number) => Math.max(0, Math.min(1, value));
-    const updateShift = () => {
-      const arenaElement = arenaSectionRef.current;
-      if (!arenaElement) {
-        setArenaBackgroundShift(0);
-        return;
+    const arenaElement = arenaSectionRef.current;
+    if (!arenaElement) {
+      return;
+    }
+
+    const thresholds = Array.from({ length: 41 }, (_, index) => index / 40);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) {
+          return;
+        }
+
+        const nextShift = normalizeArenaObserverRatio(entry.intersectionRatio);
+        setArenaBackgroundShift((previous) =>
+          Math.abs(previous - nextShift) > 0.01 ? nextShift : previous
+        );
+      },
+      {
+        threshold: thresholds,
+        rootMargin: "-8% 0px -8% 0px",
       }
+    );
 
-      const rect = arenaElement.getBoundingClientRect();
-      const viewportHeight = window.innerHeight || 1;
-
-      const enterStart = viewportHeight * 0.92;
-      const enterEnd = viewportHeight * 0.22;
-      const enterProgress = clamp((enterStart - rect.top) / (enterStart - enterEnd));
-
-      const exitStart = viewportHeight * 0.18;
-      const exitEnd = -rect.height * 0.42;
-      const exitProgress = clamp((exitStart - rect.bottom) / (exitStart - exitEnd));
-
-      const nextValue = clamp(enterProgress - exitProgress);
-      setArenaBackgroundShift((previous) =>
-        Math.abs(previous - nextValue) > 0.01 ? nextValue : previous
-      );
-    };
-
-    const onScroll = () => {
-      if (frame) {
-        return;
-      }
-      frame = window.requestAnimationFrame(() => {
-        frame = 0;
-        updateShift();
-      });
-    };
-
-    updateShift();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
-
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
-      if (frame) {
-        window.cancelAnimationFrame(frame);
-      }
-    };
+    observer.observe(arenaElement);
+    return () => observer.disconnect();
   }, [checkingAuth]);
+
+  const handleChatTiltMove = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!supportsDesktopTilt()) {
+      return;
+    }
+
+    const { currentTarget } = event;
+    const rect = currentTarget.getBoundingClientRect();
+    const x = (event.clientX - rect.left) / rect.width;
+    const y = (event.clientY - rect.top) / rect.height;
+    const rotateY = (x - 0.5) * CHAT_MODE_TILT_MAX_DEGREES * 2;
+    const rotateX = (0.5 - y) * CHAT_MODE_TILT_MAX_DEGREES * 1.2;
+    setChatTilt({ rotateX, rotateY });
+  };
+
+  const handleChatTiltLeave = () => {
+    setChatTilt({ rotateX: 0, rotateY: 0 });
+  };
 
   if (checkingAuth) {
     return (
@@ -273,7 +374,7 @@ export default function Home() {
   return (
     <main className="app-shell landing-root relative overflow-x-clip">
       <div
-        className="landing-violet-shift pointer-events-none fixed inset-0 z-0 transition-opacity duration-700"
+        className="landing-violet-shift pointer-events-none fixed inset-0 z-0"
         style={{ opacity: arenaBackgroundShift }}
       />
       <div className="relative z-10">
@@ -298,8 +399,9 @@ export default function Home() {
                 Competitive edge when you want it.
               </h1>
               <p className="mt-5 max-w-2xl text-base text-[#d8efe0]">
-                Powered by GPT-4o and refined with our custom interaction layer, EkoAI keeps conversations
-                structured and smooth. EkoArena adds live competitive duels when you want pressure.
+                Powered by GPT-4o and refined with our custom interaction layer. EkoAI delivers structured,
+                precise, usable conversations. EkoArena adds competitive pressure when you choose to test
+                yourself.
               </p>
               <p className="mt-3 text-sm font-medium text-[#e8faef]">A proving ground for competitive minds.</p>
             </div>
@@ -344,6 +446,19 @@ export default function Home() {
               </div>
               <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-800">
                 <div className="hero-mini-progress h-full w-2/3 rounded-full bg-emerald-300/80" />
+              </div>
+            </article>
+
+            <article className="workspace-mini-card pointer-events-none absolute bottom-10 right-10 hidden w-[360px] rounded-2xl border border-emerald-200/30 bg-slate-950/72 p-4 text-sm text-slate-100 shadow-[0_22px_44px_rgba(7,18,14,0.42)] backdrop-blur xl:block">
+              <p className="text-[11px] uppercase tracking-[0.14em] text-emerald-100/85">Workspace Preview</p>
+              <div className="mt-3 space-y-2">
+                <div className="rounded-xl border border-emerald-300/30 bg-emerald-500/12 px-3 py-2 text-emerald-50">
+                  Summarize this roadmap into priorities for product and engineering.
+                </div>
+                <div className="rounded-xl border border-slate-700/80 bg-slate-900/85 px-3 py-2 text-slate-100">
+                  Priority 1: lock scope and owner map. Priority 2: ship alpha in two weeks. Priority
+                  3: harden analytics and launch checklist.
+                </div>
               </div>
             </article>
           </article>
@@ -408,28 +523,48 @@ export default function Home() {
             </div>
 
             <div className="mt-7 grid gap-4 lg:grid-cols-[minmax(0,1fr)_220px]">
-              <article className="chat-shot-frame overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-950/72 p-4">
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">
-                  {activeChatShowcase.title}
-                </p>
-                <div key={activeChatMode} className="chat-shot-fade mt-4 space-y-3">
-                  <div className="max-w-[80%] rounded-2xl border border-emerald-300/30 bg-emerald-500/14 px-4 py-3 text-sm text-emerald-50">
-                    <p className="mb-1 text-[11px] uppercase tracking-[0.12em] text-emerald-200/85">You</p>
-                    {activeChatShowcase.userPrompt}
-                  </div>
-                  <div className="rounded-2xl border border-slate-700/80 bg-slate-900/80 px-4 py-3 text-sm text-slate-100">
-                    <p className="mb-1 text-[11px] uppercase tracking-[0.12em] text-cyan-200/80">EkoAI</p>
-                    <p>{activeChatShowcase.aiResponse}</p>
-                    {activeChatShowcase.bullets && (
-                      <ul className="mt-3 list-disc space-y-1 pl-5 text-slate-300">
-                        {activeChatShowcase.bullets.map((bullet) => (
-                          <li key={bullet}>{bullet}</li>
+              <div
+                className="chat-shot-stage"
+                onMouseMove={handleChatTiltMove}
+                onMouseLeave={handleChatTiltLeave}
+              >
+                <article
+                  className="chat-shot-frame overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-950/72 p-4"
+                  style={{
+                    transform: `perspective(1200px) rotateX(${chatTilt.rotateX.toFixed(
+                      2
+                    )}deg) rotateY(${chatTilt.rotateY.toFixed(2)}deg)`,
+                  }}
+                >
+                  <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">
+                    {activeChatShowcase.promptTitle}
+                  </p>
+                  <div key={activeChatMode} className="chat-shot-fade mt-4 space-y-3">
+                    <div className="max-w-[82%] rounded-2xl border border-emerald-300/30 bg-emerald-500/14 px-4 py-3 text-sm text-emerald-50">
+                      <p className="mb-1 text-[11px] uppercase tracking-[0.12em] text-emerald-200/85">You</p>
+                      {activeChatShowcase.userPrompt}
+                    </div>
+                    <div className="rounded-2xl border border-slate-700/80 bg-slate-900/80 px-4 py-3 text-sm text-slate-100">
+                      <p className="mb-1 text-[11px] uppercase tracking-[0.12em] text-cyan-200/80">EkoAI</p>
+                      <p className="font-medium text-slate-100">{activeChatShowcase.assistantLead}</p>
+                      <div className="mt-3 space-y-3">
+                        {activeChatShowcase.sections.map((section) => (
+                          <section key={`${activeChatMode}-${section.title}`}>
+                            <p className="text-xs font-semibold uppercase tracking-[0.1em] text-cyan-100/85">
+                              {section.title}
+                            </p>
+                            <ul className="mt-1.5 list-disc space-y-1 pl-5 text-slate-300">
+                              {section.points.map((point) => (
+                                <li key={point}>{point}</li>
+                              ))}
+                            </ul>
+                          </section>
                         ))}
-                      </ul>
-                    )}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </article>
+                </article>
+              </div>
 
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
                 {CHAT_SHOWCASE.map((item) => (
@@ -451,18 +586,15 @@ export default function Home() {
             </div>
 
             <div className="mt-7 grid gap-4 md:grid-cols-3">
-              <article className="rounded-2xl border border-slate-700/80 bg-slate-900/70 p-5">
-                <h3 className="text-base font-semibold text-slate-100">Structured responses</h3>
-                <p className="mt-2 text-sm text-slate-300">Clarity first outputs you can use immediately.</p>
-              </article>
-              <article className="rounded-2xl border border-slate-700/80 bg-slate-900/70 p-5">
-                <h3 className="text-base font-semibold text-slate-100">Organized sessions</h3>
-                <p className="mt-2 text-sm text-slate-300">Keep context grouped so each thread stays focused.</p>
-              </article>
-              <article className="rounded-2xl border border-slate-700/80 bg-slate-900/70 p-5">
-                <h3 className="text-base font-semibold text-slate-100">Fast iteration</h3>
-                <p className="mt-2 text-sm text-slate-300">Tight feedback loops for faster execution every day.</p>
-              </article>
+              {CHAT_HIGHLIGHTS.map((item) => (
+                <article
+                  key={item.title}
+                  className="rounded-2xl border border-slate-700/80 bg-slate-900/70 p-5"
+                >
+                  <h3 className="text-base font-semibold text-slate-100">{item.title}</h3>
+                  <p className="mt-2 text-sm text-slate-300">{item.text}</p>
+                </article>
+              ))}
             </div>
 
             <div className="mt-8 text-center">
@@ -479,8 +611,18 @@ export default function Home() {
             id="arena"
             ref={arenaSectionRef}
             data-reveal
-            className="reveal-on-scroll scroll-mt-28 rounded-3xl border border-slate-800/80 bg-[linear-gradient(165deg,#040916_0%,#071228_58%,#1a1330_100%)] p-6 sm:p-10"
+            className="arena-cinematic-shell reveal-on-scroll scroll-mt-28 rounded-3xl border border-slate-800/80 bg-[linear-gradient(165deg,#040916_0%,#071228_58%,#1a1330_100%)] p-6 sm:p-10"
+            style={{
+              transform: `scale(${(0.98 + arenaBackgroundShift * 0.02).toFixed(4)})`,
+            }}
           >
+            <div
+              className="arena-cinematic-content"
+              style={{
+                opacity: 0.7 + arenaBackgroundShift * 0.3,
+                transform: `translateY(${Math.max(0, (1 - arenaBackgroundShift) * 12).toFixed(2)}px)`,
+              }}
+            >
             <header className="text-center">
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-sky-200/85">
                 EkoArena
@@ -489,7 +631,8 @@ export default function Home() {
                 Enter EkoArena
               </h2>
               <p className="mx-auto mt-3 max-w-3xl text-sm text-slate-300 sm:text-base">
-                Compete in real time. Climb the leaderboard. Prove your knowledge.
+                Compete in real time. Climb the leaderboard. Switch between quiz duels and flag
+                battles inside one competitive environment.
               </p>
             </header>
 
@@ -581,6 +724,7 @@ export default function Home() {
               >
                 Enter EkoArena
               </Link>
+            </div>
             </div>
           </section>
 
