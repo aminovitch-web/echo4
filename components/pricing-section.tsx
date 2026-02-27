@@ -23,7 +23,7 @@ type CreditPack = {
 };
 
 const FREE_TRIAL_MESSAGES = 10;
-const REGULAR_ARENA_BULLET = "Includes unlimited Arena battles";
+const REGULAR_ARENA_BULLET = "Includes unlimited EkoArena battles";
 const DISCOVERY_FEATURES_FALLBACK = [
   "Great for discovering the platform",
   "Natural and human-like AI",
