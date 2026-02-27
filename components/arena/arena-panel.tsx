@@ -77,7 +77,6 @@ type Props = {
   onFocusModeChange?: (active: boolean) => void;
   onArenaUpdated?: () => void;
   arenaLocked?: boolean;
-  upgradeUrl?: string;
 };
 
 const COUNT_OPTIONS: Array<5 | 10 | 15> = [5, 10, 15];
@@ -129,7 +128,6 @@ export default function ArenaPanel({
   onFocusModeChange,
   onArenaUpdated,
   arenaLocked = false,
-  upgradeUrl = "/chat?open_subscriptions=1",
 }: Props) {
   const [session, setSession] = useState<ArenaSession | null>(null);
   const [loading, setLoading] = useState(true);
@@ -588,24 +586,6 @@ export default function ArenaPanel({
               </div>
             </section>
 
-            {arenaLocked ? (
-              <div className="rounded-xl border border-amber-300/45 bg-amber-500/10 p-3">
-                <p className="text-sm font-semibold text-amber-100">Unlock Unlimited Arena Battles</p>
-                <p className="mt-1 text-xs text-slate-200">
-                  Free users can play 1 Arena match. Upgrade to Regular for unlimited competitive play.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    window.location.href = upgradeUrl;
-                  }}
-                  className="mt-3 rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/30"
-                >
-                  Upgrade now
-                </button>
-              </div>
-            ) : null}
-
             <button type="button" disabled={starting || arenaLocked} onClick={() => { void startDuel(); }} className="inline-flex items-center rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-4 py-2 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/30 disabled:opacity-60">🚀 Start the Duel</button>
           </div>
 
@@ -747,12 +727,6 @@ export default function ArenaPanel({
             <button type="button" disabled={starting || resetting} onClick={() => { void resetSession(); }} className="inline-flex items-center rounded-xl border border-slate-700/80 bg-slate-900/75 px-3 py-2 text-sm text-slate-200 transition hover:border-emerald-300/35 disabled:opacity-60">Change Settings</button>
             <button type="button" onClick={onBackToChat} className="inline-flex items-center rounded-xl border border-slate-700/80 bg-slate-900/75 px-3 py-2 text-sm text-slate-200 transition hover:border-emerald-300/35">Back to Chat</button>
           </div>
-
-          {arenaLocked ? (
-            <div className="rounded-xl border border-amber-300/45 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
-              Free match limit reached. Upgrade to Regular to launch a new Arena duel.
-            </div>
-          ) : null}
 
           <div className="rounded-xl border border-slate-700/80 bg-slate-900/70 p-4 space-y-2">
             <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-400">Match Detail</p>

@@ -857,7 +857,6 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
   const accentBorderClass = isFlagMode ? "border-sky-300/30" : "border-violet-300/30";
   const accentTextClass = isFlagMode ? "text-sky-200/85" : "text-violet-200/80";
   const accentBgClass = isFlagMode ? "bg-sky-500/18" : "bg-violet-500/20";
-  const accentHoverClass = isFlagMode ? "hover:bg-sky-500/28" : "hover:bg-violet-500/30";
   const headerLabel = isFlagMode ? "Multiplayer Flag Arena" : "Multiplayer Arena";
   const duelTitle = isFlagMode ? "Flag Duel" : "Duel";
   const answerInputModeLabel = "MCQ";
@@ -871,10 +870,6 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
     return 5;
   }, [phase, room]);
   const arenaLocked = Boolean(arenaAccess?.locked);
-  const upgradeUrl =
-    typeof arenaAccess?.upgrade_url === "string" && arenaAccess.upgrade_url.length > 0
-      ? arenaAccess.upgrade_url
-      : "/chat?open_subscriptions=1";
 
   useEffect(() => {
     if (phase !== "finished") return;
@@ -926,30 +921,6 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
         <p className="rounded-xl border border-red-300/35 bg-red-500/10 px-3 py-2 text-sm text-red-100">
           {error}
         </p>
-      ) : null}
-
-      {arenaLocked ? (
-        <div className="rounded-xl border border-amber-300/45 bg-amber-500/10 px-3 py-3">
-          <p className="text-sm font-semibold text-amber-100">Unlock Unlimited Arena Battles</p>
-          <p className="mt-1 text-sm text-slate-200">
-            Free users can play 1 Arena match. Upgrade to Regular for unlimited competitive play.
-          </p>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                window.location.href = upgradeUrl;
-              }}
-              className="rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-3 py-1.5 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/30"
-            >
-              Upgrade now
-            </button>
-            <span className="text-xs text-slate-300">
-              Matches completed: {arenaAccess?.completed_matches ?? 0} /{" "}
-              {arenaAccess?.free_limit ?? 1}
-            </span>
-          </div>
-        </div>
       ) : null}
 
       <div

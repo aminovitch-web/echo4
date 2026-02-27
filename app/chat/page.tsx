@@ -10023,14 +10023,14 @@ export default function ChatPage() {
         }
 
         .chat-theme-root[data-chat-theme="light"] {
-          --chat-bg: #f3f7fd;
-          --chat-bg-soft: #ecf2fb;
-          --chat-sidebar-bg: rgba(255, 255, 255, 0.94);
+          --chat-bg: #eef4fb;
+          --chat-bg-soft: #e4edf8;
+          --chat-sidebar-bg: rgba(255, 255, 255, 0.97);
           --chat-fg: #0f172a;
-          --chat-fg-muted: #475569;
-          --chat-fg-subtle: #334155;
-          --chat-accent-fg: #0f766e;
-          --chat-accent-strong: #065f46;
+          --chat-fg-muted: #334155;
+          --chat-fg-subtle: #1e293b;
+          --chat-accent-fg: #115e59;
+          --chat-accent-strong: #064e3b;
         }
 
         .chat-theme-root[data-chat-theme="light"] .text-slate-100,
@@ -10041,15 +10041,48 @@ export default function ChatPage() {
 
         .chat-theme-root[data-chat-theme="light"] .text-slate-400,
         .chat-theme-root[data-chat-theme="light"] .text-slate-500,
+        .chat-theme-root[data-chat-theme="light"] .text-slate-600,
+        .chat-theme-root[data-chat-theme="light"] .text-slate-700,
         .chat-theme-root[data-chat-theme="light"] [class*="text-slate-400/"],
-        .chat-theme-root[data-chat-theme="light"] [class*="text-slate-500/"] {
-          color: #475569 !important;
+        .chat-theme-root[data-chat-theme="light"] [class*="text-slate-500/"],
+        .chat-theme-root[data-chat-theme="light"] [class*="text-slate-600/"],
+        .chat-theme-root[data-chat-theme="light"] [class*="text-slate-700/"] {
+          color: #334155 !important;
         }
 
         .chat-theme-root[data-chat-theme="light"] .text-emerald-50,
         .chat-theme-root[data-chat-theme="light"] .text-emerald-100,
-        .chat-theme-root[data-chat-theme="light"] [class*="text-emerald-100/"] {
-          color: #065f46 !important;
+        .chat-theme-root[data-chat-theme="light"] .text-emerald-200,
+        .chat-theme-root[data-chat-theme="light"] .text-emerald-300,
+        .chat-theme-root[data-chat-theme="light"] [class*="text-emerald-50/"],
+        .chat-theme-root[data-chat-theme="light"] [class*="text-emerald-100/"],
+        .chat-theme-root[data-chat-theme="light"] [class*="text-emerald-200/"],
+        .chat-theme-root[data-chat-theme="light"] [class*="text-emerald-300/"] {
+          color: #064e3b !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] .text-sky-100,
+        .chat-theme-root[data-chat-theme="light"] .text-sky-200,
+        .chat-theme-root[data-chat-theme="light"] [class*="text-sky-100/"],
+        .chat-theme-root[data-chat-theme="light"] [class*="text-sky-200/"] {
+          color: #1d4ed8 !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] .text-red-50,
+        .chat-theme-root[data-chat-theme="light"] .text-red-100,
+        .chat-theme-root[data-chat-theme="light"] .text-red-200,
+        .chat-theme-root[data-chat-theme="light"] .text-red-300,
+        .chat-theme-root[data-chat-theme="light"] [class*="text-red-100/"],
+        .chat-theme-root[data-chat-theme="light"] [class*="text-red-200/"],
+        .chat-theme-root[data-chat-theme="light"] [class*="text-red-300/"] {
+          color: #991b1b !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] .text-amber-100,
+        .chat-theme-root[data-chat-theme="light"] .text-amber-200,
+        .chat-theme-root[data-chat-theme="light"] [class*="text-amber-100/"],
+        .chat-theme-root[data-chat-theme="light"] [class*="text-amber-200/"] {
+          color: #92400e !important;
         }
 
         .chat-theme-root[data-chat-theme="light"] .brand-wordmark {
@@ -10084,12 +10117,20 @@ export default function ChatPage() {
         .chat-theme-root[data-chat-theme="light"] [class*="bg-slate-950"],
         .chat-theme-root[data-chat-theme="light"] [class*="bg-slate-900"],
         .chat-theme-root[data-chat-theme="light"] [class*="bg-slate-800"] {
-          background-color: rgba(255, 255, 255, 0.9) !important;
+          background-color: rgba(255, 255, 255, 0.94) !important;
         }
 
         .chat-theme-root[data-chat-theme="light"] [class*="border-slate-7"],
         .chat-theme-root[data-chat-theme="light"] [class*="border-slate-8"] {
-          border-color: rgba(15, 23, 42, 0.16) !important;
+          border-color: rgba(15, 23, 42, 0.2) !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] [class*="bg-emerald-500/14"] {
+          background-color: rgba(16, 185, 129, 0.22) !important;
+        }
+
+        .chat-theme-root[data-chat-theme="light"] [class*="border-emerald-300/35"] {
+          border-color: rgba(5, 150, 105, 0.4) !important;
         }
 
         .chat-theme-root[data-chat-theme="light"] [class*="shadow-["] {

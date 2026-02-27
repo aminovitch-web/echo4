@@ -952,7 +952,6 @@ export default function ArenaModeShell() {
                   conversationId={selectedConversationId}
                   onBackToChat={handleBackToChat}
                   arenaLocked={arenaLocked}
-                  upgradeUrl={arenaUpgradeUrl}
                   onFocusModeChange={(active) => {
                     setDuelFocusMode(active);
                   }}
