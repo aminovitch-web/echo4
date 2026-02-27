@@ -13,8 +13,50 @@ type SubscriptionRow = {
   id: string;
   stripe_subscription_id: string | null;
   status: string | null;
+  cancel_at_period_end?: boolean | null;
   current_period_start: string | null;
   current_period_end: string | null;
+};
+
+const isStripeMissingSubscriptionError = (error: unknown) => {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+
+  const maybeError = error as {
+    type?: string;
+    code?: string;
+    message?: string;
+    raw?: {
+      code?: string;
+      message?: string;
+      param?: string;
+    };
+  };
+
+  const message = (maybeError.message ?? maybeError.raw?.message ?? "").toLowerCase();
+  const code = (maybeError.code ?? maybeError.raw?.code ?? "").toLowerCase();
+
+  return (
+    code === "resource_missing" &&
+    message.includes("no such subscription")
+  );
+};
+
+const markSubscriptionRowAsCanceled = async (userId: string, rowId: string) => {
+  const adminClient = getSupabaseAdminClient();
+  const { error } = await adminClient
+    .from("user_subscriptions")
+    .update({
+      status: "canceled",
+      cancel_at_period_end: false,
+    })
+    .eq("id", rowId)
+    .eq("user_id", userId);
+
+  if (error) {
+    throw error;
+  }
 };
 
 const toIsoFromUnix = (value: number | null | undefined) => {
@@ -82,7 +124,18 @@ export async function GET(request: Request) {
     }
 
     const stripe = getStripeClient();
-    const subscription = await stripe.subscriptions.retrieve(row.stripe_subscription_id);
+    let subscription: Stripe.Subscription;
+
+    try {
+      subscription = await stripe.subscriptions.retrieve(row.stripe_subscription_id);
+    } catch (error) {
+      if (!isStripeMissingSubscriptionError(error)) {
+        throw error;
+      }
+
+      await markSubscriptionRowAsCanceled(user.id, row.id);
+      return NextResponse.json({ subscription: null });
+    }
 
     return NextResponse.json({
       subscription: serializeStripeState(subscription),
@@ -123,7 +176,22 @@ export async function POST(request: Request) {
     }
 
     const stripe = getStripeClient();
-    const existing = await stripe.subscriptions.retrieve(row.stripe_subscription_id);
+    let existing: Stripe.Subscription;
+
+    try {
+      existing = await stripe.subscriptions.retrieve(row.stripe_subscription_id);
+    } catch (error) {
+      if (!isStripeMissingSubscriptionError(error)) {
+        throw error;
+      }
+
+      await markSubscriptionRowAsCanceled(user.id, row.id);
+      return NextResponse.json(
+        { error: "No active subscription to cancel." },
+        { status: 404 }
+      );
+    }
+
     const updated =
       existing.cancel_at_period_end
         ? existing
@@ -189,7 +257,21 @@ export async function PATCH(request: Request) {
     }
 
     const stripe = getStripeClient();
-    const existing = await stripe.subscriptions.retrieve(row.stripe_subscription_id);
+    let existing: Stripe.Subscription;
+
+    try {
+      existing = await stripe.subscriptions.retrieve(row.stripe_subscription_id);
+    } catch (error) {
+      if (!isStripeMissingSubscriptionError(error)) {
+        throw error;
+      }
+
+      await markSubscriptionRowAsCanceled(user.id, row.id);
+      return NextResponse.json(
+        { error: "No active subscription to resume." },
+        { status: 404 }
+      );
+    }
 
     if (!existing.cancel_at_period_end) {
       return NextResponse.json({
