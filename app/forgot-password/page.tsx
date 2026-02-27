@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { FormEvent, useState } from "react";
-import { supabase } from "@/lib/supabase";
 import TurnstileWidget from "@/components/turnstile-widget";
 
 export default function ForgotPasswordPage() {
@@ -34,19 +33,6 @@ export default function ForgotPasswordPage() {
     }
   };
 
-  const resolveRedirectUrl = () => {
-    const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
-    if (configuredAppUrl && /^https?:\/\//i.test(configuredAppUrl)) {
-      return `${configuredAppUrl.replace(/\/$/, "")}/reset-password`;
-    }
-
-    if (typeof window !== "undefined") {
-      return `${window.location.origin}/reset-password`;
-    }
-
-    return undefined;
-  };
-
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setLoading(true);
@@ -59,12 +45,20 @@ export default function ForgotPasswordPage() {
       return;
     }
 
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: resolveRedirectUrl(),
-      captchaToken: captchaToken ?? undefined,
+    const response = await fetch("/api/auth/password-reset", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        email,
+        captchaToken: captchaToken ?? undefined,
+      }),
     });
 
-    if (error) {
+    const payload = (await response.json().catch(() => ({}))) as { error?: string };
+
+    if (!response.ok) {
       if (captchaRequired) {
         setCaptchaResetSignal((current) => current + 1);
       }
@@ -72,10 +66,10 @@ export default function ForgotPasswordPage() {
         metadata: {
           email,
           outcome: "request_failed",
-          reason: error.message,
+          reason: payload.error ?? "Password reset request failed.",
         },
       });
-      setErrorMessage(error.message);
+      setErrorMessage(payload.error ?? "Password reset request failed.");
       setLoading(false);
       return;
     }

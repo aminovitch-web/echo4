@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { getBrowserAppUrl } from "@/lib/app-url";
 import OAuthProviderButton from "@/components/oauth-provider-button";
 import TurnstileWidget from "@/components/turnstile-widget";
 
@@ -19,19 +20,6 @@ export default function SignupPage() {
   const [captchaResetSignal, setCaptchaResetSignal] = useState(0);
   const turnstileSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY?.trim() ?? "";
   const captchaRequired = turnstileSiteKey.length > 0;
-
-  const resolveRedirectUrl = () => {
-    const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
-    if (configuredAppUrl && /^https?:\/\//i.test(configuredAppUrl)) {
-      return `${configuredAppUrl.replace(/\/$/, "")}/chat`;
-    }
-
-    if (typeof window !== "undefined") {
-      return `${window.location.origin}/chat`;
-    }
-
-    return undefined;
-  };
 
   useEffect(() => {
     let isMounted = true;
@@ -88,7 +76,7 @@ export default function SignupPage() {
       email,
       password,
       options: {
-        emailRedirectTo: resolveRedirectUrl(),
+        emailRedirectTo: getBrowserAppUrl("/chat"),
         captchaToken: captchaToken ?? undefined,
       },
     });
@@ -127,7 +115,7 @@ export default function SignupPage() {
     const { error } = await supabase.auth.signInWithOAuth({
       provider,
       options: {
-        redirectTo: resolveRedirectUrl(),
+        redirectTo: getBrowserAppUrl("/chat"),
       },
     });
 

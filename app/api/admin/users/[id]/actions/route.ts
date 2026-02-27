@@ -6,6 +6,7 @@ import {
 } from "@/lib/server/admin";
 import { enforceApiRateLimit } from "@/lib/server/api-rate-limit";
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
+import { getServerAppUrl } from "@/lib/app-url";
 
 export const runtime = "nodejs";
 
@@ -164,9 +165,6 @@ const getProfileAdminControls = async (userId: string) => {
         : null,
   };
 };
-
-const getAppUrl = () =>
-  (process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
 
 const isLegacyInvalidateSessionsTypeMismatchError = (error: unknown) => {
   if (!error || typeof error !== "object") {
@@ -768,7 +766,7 @@ export async function POST(
       }
 
       const { error: resetError } = await adminClient.auth.resetPasswordForEmail(userEmail, {
-        redirectTo: `${getAppUrl()}/reset-password`,
+        redirectTo: getServerAppUrl("/reset-password"),
       });
       if (resetError) {
         throw resetError;

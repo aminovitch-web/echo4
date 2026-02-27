@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { getBrowserAppUrl } from "@/lib/app-url";
 import OAuthProviderButton from "@/components/oauth-provider-button";
 import TurnstileWidget from "@/components/turnstile-widget";
 
@@ -43,19 +44,6 @@ export default function LoginPage() {
     } catch {
       // no-op
     }
-  };
-
-  const resolveRedirectUrl = () => {
-    const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
-    if (configuredAppUrl && /^https?:\/\//i.test(configuredAppUrl)) {
-      return `${configuredAppUrl.replace(/\/$/, "")}/chat`;
-    }
-
-    if (typeof window !== "undefined") {
-      return `${window.location.origin}/chat`;
-    }
-
-    return undefined;
   };
 
   useEffect(() => {
@@ -151,7 +139,7 @@ export default function LoginPage() {
     const { error } = await supabase.auth.signInWithOAuth({
       provider,
       options: {
-        redirectTo: resolveRedirectUrl(),
+        redirectTo: getBrowserAppUrl("/chat"),
       },
     });
 
