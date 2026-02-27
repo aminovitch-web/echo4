@@ -17,7 +17,8 @@ The repository now includes:
   - Executes `npm ci`, `npm run lint`, `npm run build`
 
 - `/.github/workflows/deploy-production.yml`
-  - Runs on each push to `main`
+  - Runs when a pull request to `main` is merged
+  - Can also run manually with `workflow_dispatch`
   - Builds with Vercel CLI
   - Deploys to production
   - Verifies that live production commit equals pushed `main` commit
@@ -81,3 +82,17 @@ Enable these GitHub branch rules for `main`:
 3. Restrict direct pushes to `main`
 
 This removes the most common source of production drift.
+
+## 8. GitHub plan limitation on private repositories
+
+If GitHub returns:
+
+- `Upgrade to GitHub Pro or make this repository public to enable this feature`
+
+Then branch protection cannot be enabled on the current private plan.
+
+In that case, this repository still protects production drift by:
+
+1. Deploying production only on merged pull requests
+2. Requiring CI checks in pull requests
+3. Verifying live commit fingerprint after deployment
