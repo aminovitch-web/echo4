@@ -6,6 +6,7 @@ import {
   ACTIVE_SUBSCRIPTION_STATUSES,
   ensureUserBootstrap,
 } from "@/lib/server/billing";
+import { ensureStripeCustomer, isStripeMissingCustomerError } from "@/lib/server/stripe-customers";
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
 import { getStripeClient } from "@/lib/server/stripe";
 
@@ -201,20 +202,17 @@ export async function POST(request: Request) {
 
     const stripe = getStripeClient();
 
-    let stripeCustomerId =
+    const previousStripeCustomerId =
       previousSubscriptionRow && typeof previousSubscriptionRow.stripe_customer_id === "string"
         ? previousSubscriptionRow.stripe_customer_id
         : null;
 
-    if (!stripeCustomerId) {
-      const customer = await stripe.customers.create({
-        email: user.email ?? undefined,
-        metadata: {
-          user_id: user.id,
-        },
-      });
-      stripeCustomerId = customer.id;
-    }
+    const stripeCustomerId = await ensureStripeCustomer({
+      stripe,
+      userId: user.id,
+      email: user.email ?? null,
+      candidateCustomerId: previousStripeCustomerId,
+    });
 
     const baseUrl = resolveTrustedCheckoutBaseUrl(request);
     if (!baseUrl) {
@@ -257,6 +255,45 @@ export async function POST(request: Request) {
     } catch (stripeCheckoutError) {
       if (stripeCheckoutError instanceof Stripe.errors.StripeInvalidRequestError) {
         const message = stripeCheckoutError.message ?? "";
+        if (isStripeMissingCustomerError(stripeCheckoutError)) {
+          const refreshedCustomerId = await ensureStripeCustomer({
+            stripe,
+            userId: user.id,
+            email: user.email ?? null,
+            candidateCustomerId: stripeCustomerId,
+          });
+
+          session = await stripe.checkout.sessions.create({
+            mode: "subscription",
+            customer: refreshedCustomerId,
+            client_reference_id: user.id,
+            payment_method_collection: "always",
+            allow_promotion_codes: true,
+            line_items: [
+              {
+                price: plan.stripe_price_id,
+                quantity: 1,
+              },
+            ],
+            success_url: `${baseUrl}/chat?checkout=success`,
+            cancel_url: `${baseUrl}/pricing`,
+            metadata: {
+              user_id: user.id,
+              plan_id: plan.id,
+            },
+            subscription_data: {
+              metadata: {
+                user_id: user.id,
+                plan_id: plan.id,
+              },
+            },
+          });
+        }
+
+        if (session) {
+          return NextResponse.json({ url: session.url });
+        }
+
         if (message.toLowerCase().includes("no such price")) {
           return NextResponse.json(
             {

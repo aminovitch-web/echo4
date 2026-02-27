@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
 import { enforceApiRateLimit } from "@/lib/server/api-rate-limit";
+import {
+  clearStripeCustomerIdForUser,
+  isStripeMissingCustomerError,
+} from "@/lib/server/stripe-customers";
 import { getStripeClient } from "@/lib/server/stripe";
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
 
@@ -142,10 +146,26 @@ export async function POST(request: Request) {
     }
 
     const stripe = getStripeClient();
-    const portalSession = await stripe.billingPortal.sessions.create({
-      customer: stripeCustomerId,
-      return_url: `${baseUrl}/chat?settings=account`,
-    });
+    let portalSession;
+    try {
+      portalSession = await stripe.billingPortal.sessions.create({
+        customer: stripeCustomerId,
+        return_url: `${baseUrl}/chat?settings=account`,
+      });
+    } catch (error) {
+      if (!isStripeMissingCustomerError(error)) {
+        throw error;
+      }
+
+      await clearStripeCustomerIdForUser(user.id, stripeCustomerId);
+      return NextResponse.json(
+        {
+          error:
+            "No Stripe billing profile found yet for this account. Complete a subscription checkout first.",
+        },
+        { status: 404 }
+      );
+    }
 
     if (!portalSession.url) {
       return NextResponse.json(

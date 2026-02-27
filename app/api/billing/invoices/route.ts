@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
+import {
+  clearStripeCustomerIdForUser,
+  isStripeMissingCustomerError,
+} from "@/lib/server/stripe-customers";
 import { getStripeClient } from "@/lib/server/stripe";
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
 
@@ -185,10 +189,20 @@ const syncInvoicesFromStripe = async (userId: string) => {
   const adminClient = getSupabaseAdminClient();
 
   for (const customerId of stripeCustomerIds) {
-    const stripeInvoices = await stripe.invoices.list({
-      customer: customerId,
-      limit: 100,
-    });
+    let stripeInvoices: Stripe.ApiList<Stripe.Invoice>;
+    try {
+      stripeInvoices = await stripe.invoices.list({
+        customer: customerId,
+        limit: 100,
+      });
+    } catch (error) {
+      if (!isStripeMissingCustomerError(error)) {
+        throw error;
+      }
+
+      await clearStripeCustomerIdForUser(userId, customerId);
+      continue;
+    }
 
     if (!Array.isArray(stripeInvoices.data) || stripeInvoices.data.length === 0) {
       continue;
