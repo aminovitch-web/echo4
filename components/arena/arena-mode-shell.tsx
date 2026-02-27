@@ -242,7 +242,7 @@ export default function ArenaModeShell() {
         return next[0]?.conversation_id ?? null;
       });
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Failed to load arena sessions.");
+      setError(loadError instanceof Error ? loadError.message : "Failed to load EkoArena sessions.");
     } finally {
       setLoadingConversations(false);
     }
@@ -266,7 +266,7 @@ export default function ArenaModeShell() {
       });
       const payload = (await response.json().catch(() => ({}))) as ArenaHistoryResponse;
       if (!response.ok) {
-        throw new Error(payload.error || "Failed to load arena history.");
+        throw new Error(payload.error || "Failed to load EkoArena history.");
       }
       const nextHistory = (Array.isArray(payload.items) ? payload.items : []).map((item) => {
         const matchType: ArenaMatchType = item.match_type === "flag" ? "flag" : "quiz";
@@ -277,7 +277,7 @@ export default function ArenaModeShell() {
       });
       setArenaHistory(nextHistory);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Failed to load arena history.");
+      setError(loadError instanceof Error ? loadError.message : "Failed to load EkoArena history.");
     } finally {
       setLoadingHistory(false);
     }
@@ -295,14 +295,14 @@ export default function ArenaModeShell() {
       });
       const payload = (await response.json().catch(() => ({}))) as ArenaAccessResponse;
       if (!response.ok) {
-        throw new Error(payload.error || "Failed to load Arena access state.");
+        throw new Error(payload.error || "Failed to load EkoArena access state.");
       }
       setArenaAccess(normalizeArenaAccess(payload.access));
     } catch (accessError) {
       setError(
         accessError instanceof Error
           ? accessError.message
-          : "Failed to load Arena access state."
+          : "Failed to load EkoArena access state."
       );
     } finally {
       setLoadingArenaAccess(false);
@@ -330,14 +330,14 @@ export default function ArenaModeShell() {
         setArenaAccess(normalizeArenaAccess(payload.access));
       }
       if (!response.ok || !payload.conversation?.id) {
-        throw new Error(payload.error || "Failed to create arena duel.");
+        throw new Error(payload.error || "Failed to create EkoArena duel.");
       }
       setActiveView("duel");
       setSelectedConversationId(payload.conversation.id);
       setMobileSidebarOpen(false);
       await refreshArenaData();
     } catch (createError) {
-      setError(createError instanceof Error ? createError.message : "Failed to create arena duel.");
+      setError(createError instanceof Error ? createError.message : "Failed to create EkoArena duel.");
     } finally {
       setCreatingSession(false);
     }
@@ -347,7 +347,7 @@ export default function ArenaModeShell() {
     async (target: ArenaConversation) => {
       if (deletingSessionId) return;
       if (target.status === "active" || target.status === "starting") {
-        setError("Cannot delete an active Arena session.");
+        setError("Cannot delete an active EkoArena session.");
         return;
       }
 
@@ -387,7 +387,7 @@ export default function ArenaModeShell() {
         );
         const payload = (await response.json().catch(() => ({}))) as ArenaSessionDeleteResponse;
         if (!response.ok || payload.success !== true) {
-          throw new Error(payload.error || "Failed to delete Arena session.");
+          throw new Error(payload.error || "Failed to delete EkoArena session.");
         }
         setDeleteTarget(null);
         if (activeView === "duel" && target.conversation_id === previousSelectedConversationId) {
@@ -400,7 +400,7 @@ export default function ArenaModeShell() {
         setError(
           deleteError instanceof Error
             ? deleteError.message
-            : "Failed to delete Arena session."
+            : "Failed to delete EkoArena session."
         );
       } finally {
         setDeletingSessionId(null);
@@ -541,7 +541,7 @@ export default function ArenaModeShell() {
   if (checkingSession) {
     return (
       <main className="flex min-h-[100dvh] items-center justify-center bg-slate-950 text-slate-200">
-        <p className="text-sm text-slate-400">Loading Arena mode...</p>
+        <p className="text-sm text-slate-400">Loading EkoArena...</p>
       </main>
     );
   }
@@ -573,15 +573,15 @@ export default function ArenaModeShell() {
             {arenaFocusMode ? (
               <div className="flex items-center justify-center">
                 <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-violet-300/35 bg-violet-500/15 text-lg">
-                  🎮
+                  E
                 </span>
               </div>
             ) : (
               <>
                 <p className="text-xs font-semibold uppercase tracking-[0.14em] text-violet-200/80">
-                  Arena Mode
+                  EkoArena Mode
                 </p>
-                <h1 className="mt-1 text-lg font-semibold text-slate-100">Echo Arena 🎮</h1>
+                <h1 className="mt-1 text-lg font-semibold text-slate-100">EkoArena</h1>
                 <p className="mt-1 text-xs text-slate-400">Competitive duel workspace</p>
               </>
             )}
@@ -600,9 +600,9 @@ export default function ArenaModeShell() {
                     ? "border-violet-300/45 bg-violet-500/20 text-violet-100"
                     : "border-slate-700/70 bg-slate-900/70 text-slate-200 hover:border-violet-300/35"
                 }`}
-                title="Arena Dashboard"
+                title="EkoArena Dashboard"
               >
-                {arenaFocusMode ? "🏠" : "Arena Dashboard"}
+                {arenaFocusMode ? "S" : "Arena Dashboard"}
               </button>
               <button
                 type="button"
@@ -613,19 +613,19 @@ export default function ArenaModeShell() {
                 className="w-full rounded-xl border border-violet-300/45 bg-violet-500/20 px-3 py-2 text-left text-sm font-medium text-violet-100 transition hover:bg-violet-500/30 disabled:opacity-60"
                 title={
                   arenaLocked
-                    ? "Arena locked for free tier"
+                    ? "EkoArena locked for free tier"
                     : creatingSession
                       ? "Starting..."
-                      : "Start Duel"
+                      : "Start EkoArena"
                 }
               >
                 {arenaFocusMode
-                  ? "⚔️"
+                  ? "S"
                   : arenaLocked
                     ? "Locked"
                     : creatingSession
                       ? "Starting..."
-                      : "Start Duel"}
+                      : "Start EkoArena"}
               </button>
               <button
                 type="button"
@@ -640,7 +640,7 @@ export default function ArenaModeShell() {
                 }`}
                 title="History"
               >
-                {arenaFocusMode ? "🕘" : "History"}
+                {arenaFocusMode ? "H" : "History"}
               </button>
               <button
                 type="button"
@@ -655,14 +655,14 @@ export default function ArenaModeShell() {
                 }`}
                 title="Multiplayer"
               >
-                {arenaFocusMode ? "🎯" : "Multiplayer"}
+                {arenaFocusMode ? "S" : "Multiplayer"}
               </button>
             </div>
 
             {!arenaFocusMode ? (
             <div className="mt-5 border-t border-slate-800 pt-4">
               <p className="px-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
-                Arena Sessions
+                EkoArena Sessions
               </p>
               {loadingConversations ? (
                 <p className="px-1 py-2 text-xs text-slate-500">Loading sessions...</p>
@@ -710,7 +710,7 @@ export default function ArenaModeShell() {
                             }
                             className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-950/70 text-sm text-slate-300 transition hover:border-violet-300/40 hover:text-violet-100"
                           >
-                            ⋯
+                            ...
                           </button>
                           {openSessionActionsId === conversation.session_id ? (
                             <>
@@ -761,7 +761,7 @@ export default function ArenaModeShell() {
               className="w-full rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-sm text-slate-200 transition hover:border-violet-300/35"
               title="Back to Chat"
             >
-              {arenaFocusMode ? "←" : "← Back to Chat"}
+              {arenaFocusMode ? "<" : "< Back to Chat"}
             </button>
           </div>
         </aside>
@@ -779,13 +779,13 @@ export default function ArenaModeShell() {
             </p>
           ) : null}
 
-          {arenaLocked ? (
+          {arenaLocked && activeView !== "multiplayer" ? (
             <div className="mb-3 rounded-2xl border border-amber-300/45 bg-amber-500/10 px-4 py-3">
               <p className="text-sm font-semibold text-amber-100">
-                Unlock Unlimited Arena Battles
+                Unlock Unlimited EkoArena Battles
               </p>
               <p className="mt-1 text-sm text-slate-200">
-                Free users can play 1 Arena match. Upgrade to Regular for unlimited
+                Free users can play 1 EkoArena match. Upgrade to Regular for unlimited
                 competitive play.
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -808,11 +808,11 @@ export default function ArenaModeShell() {
             <div className="mx-auto w-full max-w-5xl space-y-4">
               <div className="rounded-2xl border border-violet-400/30 bg-slate-900/75 p-5">
                 <p className="text-xs font-semibold uppercase tracking-[0.14em] text-violet-200/80">
-                  Arena Dashboard
+                  EkoArena Dashboard
                 </p>
                 <h2 className="mt-2 text-2xl font-semibold text-slate-100">Competitive Overview</h2>
                 <p className="mt-2 text-sm text-slate-300">
-                  Arena runs on an isolated game context with dedicated session history.
+                  EkoArena runs on an isolated game context with dedicated session history.
                 </p>
               </div>
 
@@ -860,7 +860,7 @@ export default function ArenaModeShell() {
           {activeView === "history" ? (
             <div className="mx-auto w-full max-w-5xl rounded-2xl border border-violet-400/25 bg-slate-900/75 p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-xl font-semibold text-slate-100">Arena History</h2>
+                <h2 className="text-xl font-semibold text-slate-100">EkoArena History</h2>
                 <div className="flex flex-wrap items-center gap-2">
                   {(["all", "quiz", "flag"] as const).map((value) => (
                     <button
@@ -894,7 +894,7 @@ export default function ArenaModeShell() {
               {loadingHistory ? (
                 <p className="mt-4 text-sm text-slate-400">Loading history...</p>
               ) : arenaHistory.length === 0 ? (
-                <p className="mt-4 text-sm text-slate-400">No Arena history yet.</p>
+                <p className="mt-4 text-sm text-slate-400">No EkoArena history yet.</p>
               ) : (
                 <div className="mt-4 space-y-2">
                   {arenaHistory.map((item) => (
@@ -919,7 +919,7 @@ export default function ArenaModeShell() {
                         </span>
                       </div>
                         <p className="mt-1 text-xs text-slate-300">
-                          You {item.score_user} - {item.score_echo} 🤖
+                          You {item.score_user} - {item.score_echo} Echo
                         </p>
                         <p className="mt-1 text-[11px] text-slate-500">
                           {matchTypeLabel(item.match_type)} | {formatTimestamp(item.created_at)} | Accuracy{" "}
@@ -961,7 +961,7 @@ export default function ArenaModeShell() {
                 />
               ) : (
                 <div className="rounded-2xl border border-slate-700/80 bg-slate-900/70 p-6 text-center">
-                  <p className="text-sm text-slate-300">Start a duel to enter Arena gameplay.</p>
+                  <p className="text-sm text-slate-300">Start a duel to enter EkoArena gameplay.</p>
                   <button
                     type="button"
                     onClick={() => {
@@ -970,7 +970,7 @@ export default function ArenaModeShell() {
                     disabled={creatingSession || loadingArenaAccess || arenaLocked}
                     className="mt-4 rounded-xl border border-violet-300/45 bg-violet-500/20 px-4 py-2 text-sm font-medium text-violet-100 transition hover:bg-violet-500/30"
                   >
-                    {arenaLocked ? "Locked" : "Start Duel"}
+                    {arenaLocked ? "Locked" : "Start EkoArena"}
                   </button>
                 </div>
               )}
@@ -982,12 +982,12 @@ export default function ArenaModeShell() {
       {deleteTarget ? (
         <div className="fixed inset-0 z-[10070] flex items-center justify-center bg-black/70 px-4">
           <div className="w-full max-w-md rounded-2xl border border-red-300/35 bg-slate-950 p-5">
-            <p className="text-sm font-semibold text-slate-100">Delete Arena session</p>
+            <p className="text-sm font-semibold text-slate-100">Delete EkoArena session</p>
             <p className="mt-2 text-sm text-slate-300">
-              This removes the selected session and its Arena conversation data permanently.
+              This removes the selected session and its EkoArena conversation data permanently.
             </p>
             <div className="mt-3 rounded-xl border border-slate-700/80 bg-slate-900/70 px-3 py-2 text-sm text-slate-200">
-              <p className="truncate font-medium">{deleteTarget.title || "Arena duel"}</p>
+              <p className="truncate font-medium">{deleteTarget.title || "EkoArena duel"}</p>
               <p className="mt-1 text-xs text-slate-400">
                 {matchTypeLabel(deleteTarget.match_type)} • {deleteTarget.status}
               </p>
@@ -1018,11 +1018,12 @@ export default function ArenaModeShell() {
         type="button"
         onClick={() => setMobileSidebarOpen(true)}
         className="fixed left-4 top-4 z-[10064] inline-flex h-10 w-10 items-center justify-center rounded-xl border border-violet-300/40 bg-slate-950/85 text-violet-100 transition hover:border-violet-300/70 lg:hidden"
-        title="Open Arena sidebar"
-        aria-label="Open Arena sidebar"
+        title="Open EkoArena sidebar"
+        aria-label="Open EkoArena sidebar"
       >
-        ☰
+        +
       </button>
     </main>
   );
 }
+

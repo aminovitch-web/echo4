@@ -5645,7 +5645,7 @@ export default function ChatPage() {
     setActionsAnchorRect(null);
     setOpenProjectActionsProjectId(null);
     setProjectActionsAnchorRect(null);
-    router.push("/arena");
+    router.push("/ekoarena");
   };
 
   const closeSettingsLightbox = () => {
@@ -7068,7 +7068,7 @@ export default function ChatPage() {
                 </span>
                 {sidebarExpanded && (
                   <span className="brand-wordmark text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-100/85">
-                    Echo 4
+                    EkoAI
                   </span>
                 )}
               </div>
@@ -7236,7 +7236,7 @@ export default function ChatPage() {
                   onClick={handleOpenArenaMode}
                   className="mx-1 flex w-[calc(100%-0.5rem)] items-center justify-between rounded-xl border border-slate-700/80 bg-slate-900/75 px-3 py-2 text-left text-sm text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:opacity-60"
                 >
-                  <span className="truncate">Echo Arena 🎮</span>
+                  <span className="truncate">EkoArena 🎮</span>
                   <span className="rounded-full border border-emerald-300/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-emerald-100">
                     New
                   </span>
@@ -7428,7 +7428,7 @@ export default function ChatPage() {
                   onClick={openBuyCreditsLightbox}
                   className="mt-1 flex w-full items-center rounded-xl px-3 py-2 text-left text-sm text-emerald-100 transition hover:bg-emerald-500/15"
                 >
-                  <span aria-hidden="true">{"\u26A1"}</span> Buy AI Credits
+                  ⚡ Buy AI Credits
                 </button>
                 <button
                   type="button"
@@ -8058,7 +8058,7 @@ export default function ChatPage() {
               <div className="mb-4 flex items-start justify-between gap-3">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-100/80">
-                    <span aria-hidden="true">{"\u26A1"}</span> Buy AI Credits
+                    ⚡ Buy AI Credits
                   </p>
                   <h3 className="mt-1 text-xl font-semibold text-slate-100">
                     Pick a credit pack and continue to Stripe
