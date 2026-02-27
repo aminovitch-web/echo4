@@ -43,7 +43,7 @@ export default async function AdminLayout({
       <div className="mx-auto flex w-full max-w-[1600px] gap-4 p-4 md:p-6">
         <aside className="sticky top-4 hidden h-[calc(100vh-2rem)] w-64 shrink-0 flex-col rounded-3xl border border-emerald-300/25 bg-slate-950/85 p-4 shadow-[0_0_56px_rgba(16,185,129,0.14)] backdrop-blur-xl md:flex">
           <div>
-            <p className="text-[11px] uppercase tracking-[0.18em] text-emerald-100/85">Echo4</p>
+            <p className="text-[11px] uppercase tracking-[0.18em] text-emerald-100/85">EkoAI</p>
             <h1 className="mt-2 text-xl font-semibold text-slate-100">Admin Panel</h1>
             <p className="mt-1 text-xs text-slate-400">Role: {role}</p>
           </div>

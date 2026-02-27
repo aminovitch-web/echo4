@@ -85,7 +85,7 @@ const renderBillingEmailHtml = ({
 }: BillingEmailTemplateInput) => {
   const configuredLogoUrl = (process.env.BILLING_LOGO_URL ?? "").trim();
   const logoHtml = isHttpUrl(configuredLogoUrl)
-    ? `<img src="${escapeHtml(configuredLogoUrl)}" alt="Echo4" width="64" height="64" style="display:block;width:64px;height:64px;border-radius:16px;object-fit:cover;border:1px solid rgba(138,255,191,0.4);outline:none;text-decoration:none;" />`
+    ? `<img src="${escapeHtml(configuredLogoUrl)}" alt="EkoAI" width="64" height="64" style="display:block;width:64px;height:64px;border-radius:16px;object-fit:cover;border:1px solid rgba(138,255,191,0.4);outline:none;text-decoration:none;" />`
     : `<div style="width:64px;height:64px;border-radius:16px;border:1px solid rgba(138,255,191,0.4);background:linear-gradient(135deg, rgba(138,255,191,0.35) 0%, rgba(119,86,59,0.3) 100%);color:#133022;font-size:34px;font-weight:800;line-height:64px;text-align:center;">E4</div>`;
 
   const detailsRowsHtml = rows
@@ -118,7 +118,7 @@ const renderBillingEmailHtml = ({
                     ${logoHtml}
                   </div>
                   <div style="padding-top:10px;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:11px;letter-spacing:0.14em;font-weight:700;color:#244336;text-transform:uppercase;">
-                    Echo 4
+                    EkoAI
                   </div>
                   <p style="margin:16px 0 0 0;font-family:'Segoe UI',Arial,Helvetica,sans-serif;font-size:21px;line-height:1.45;color:#1d2c23;font-weight:500;">
                     Ask Anything. Build Fast. Stay in Flow.
@@ -222,7 +222,7 @@ export const sendSubscriptionReceiptEmail = async ({
     `Manage subscription: ${manageUrl}`,
     ``,
     `Thank you,`,
-    `Echo4 Billing`,
+    `EkoAI Billing`,
   ].join("\n");
 
   const htmlBody = renderBillingEmailHtml({
@@ -306,7 +306,7 @@ export const sendCreditPackReceiptEmail = async ({
     `Manage account: ${manageUrl}`,
     ``,
     `Thank you,`,
-    `Echo4 Billing`,
+    `EkoAI Billing`,
   ].join("\n");
 
   const htmlBody = renderBillingEmailHtml({

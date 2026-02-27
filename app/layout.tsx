@@ -14,8 +14,32 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ECHO4",
-  description: "ECHO4 : Powered by GPT-4o",
+  metadataBase: new URL("https://echo4.vercel.app"),
+  title: "EkoAI | Intelligent Workspace with EkoArena",
+  description:
+    "EkoAI is a GPT-4o powered AI workspace with a custom interaction engine and EkoArena real time competitive duels.",
+  keywords: [
+    "EkoAI",
+    "EkoArena",
+    "GPT-4o workspace",
+    "AI chat SaaS",
+    "multiplayer quiz duels",
+    "flag duels",
+  ],
+  openGraph: {
+    title: "EkoAI | Intelligent Workspace with EkoArena",
+    description:
+      "Work smarter with EkoAI and compete in EkoArena multiplayer quiz and flag duels.",
+    type: "website",
+    siteName: "EkoAI",
+    url: "https://echo4.vercel.app",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "EkoAI | Intelligent Workspace with EkoArena",
+    description:
+      "EkoAI combines GPT-4o productivity with EkoArena competitive multiplayer duels.",
+  },
 };
 
 export default function RootLayout({

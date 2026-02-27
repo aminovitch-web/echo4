@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -230,7 +230,7 @@ const verdictClass = (verdict: Verdict) => {
   return "border-red-300/45 bg-red-500/20 text-red-100";
 };
 const verdictLabel = (verdict: Verdict) => (verdict === "correct" ? "Correct" : verdict === "partial" ? "Partial" : "Wrong");
-const verdictMarker = (verdict: Verdict) => (verdict === "correct" ? "✓" : verdict === "wrong" ? "✗" : "•");
+const verdictMarker = (verdict: Verdict) => (verdict === "correct" ? "?" : verdict === "wrong" ? "?" : "•");
 const resultBadge = (winner: "you" | "opponent" | "draw" | null) =>
   winner === "you"
     ? { label: "Victory", className: "border-emerald-300/45 bg-emerald-500/20 text-emerald-100" }
@@ -1015,7 +1015,7 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
                     : "border-slate-700/80 bg-slate-900/70 text-slate-200 hover:border-slate-500/80"
                 } disabled:cursor-not-allowed disabled:opacity-60`}
               >
-                {mode === "flag" ? "Flag Duel 🌐" : "Quiz Duel 🧠"}
+                {mode === "flag" ? "Flag Duel ??" : "Quiz Duel ??"}
               </button>
             );
           })}

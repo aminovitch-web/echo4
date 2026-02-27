@@ -13,6 +13,7 @@ export default function AppChrome({ children }: AppChromeProps) {
   const isImmersiveRoute =
     pathname.startsWith("/chat") ||
     pathname.startsWith("/admin") ||
+    pathname.startsWith("/ekoarena") ||
     pathname.startsWith("/arena");
 
   return (
@@ -26,7 +27,7 @@ export default function AppChrome({ children }: AppChromeProps) {
               </span>
               <span>
                 <span className="block text-sm font-semibold tracking-[0.14em] text-[var(--primary)]">
-                  ECHO4
+                  EkoAI
                 </span>
                 <span className="block text-[11px] text-[var(--muted)]">
                   Powered by GPT-4o
@@ -44,7 +45,7 @@ export default function AppChrome({ children }: AppChromeProps) {
       {!isImmersiveRoute && (
         <footer className="border-t border-[var(--border)] bg-[color:var(--surface)]/90">
           <div className="mx-auto max-w-7xl px-4 py-3 text-center text-xs text-[var(--muted)] sm:px-6">
-            ECHO4 : Powered by GPT-4o
+            EkoAI : Powered by GPT-4o
           </div>
         </footer>
       )}

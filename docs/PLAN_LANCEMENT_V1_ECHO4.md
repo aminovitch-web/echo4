@@ -1,4 +1,4 @@
-# Plan De Lancement V1 - ECHO4
+# Plan De Lancement V1 - EkoAI
 
 ## 1. Etat Actuel (audit rapide)
 

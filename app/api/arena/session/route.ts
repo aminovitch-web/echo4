@@ -1,4 +1,4 @@
-﻿import { NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
 import { assertArenaAccess, isArenaAccessLimitError } from "@/lib/server/arena-access";
 import { enforceArenaRateLimit } from "@/lib/server/arena-rate-limit";
@@ -264,7 +264,7 @@ export async function POST(request: Request) {
     await assertArenaAccess(user.id);
 
     const adminClient = getSupabaseAdminClient();
-    const title = `Echo Arena - ${getRandomArenaTopic()}`;
+    const title = `EkoArena - ${getRandomArenaTopic()}`;
     const { data: conversation, error: conversationError } = await adminClient
       .from("conversations")
       .insert({

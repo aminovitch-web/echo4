@@ -1,8 +1,8 @@
-# ECHO4 - Synthese Complete de l'Application
+# EkoAI - Synthese Complete de l'Application
 
 ## 1. Vue d'ensemble produit
 
-ECHO4 est une application SaaS de chat IA (GPT-4.x) avec:
+EkoAI est une application SaaS de chat IA (GPT-4.x) avec:
 
 - Authentification Supabase (email/password + OAuth).
 - Chat temps reel avec pieces jointes image et transcription audio.

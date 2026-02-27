@@ -1,4 +1,4 @@
-# COUVERTURE E2E COMPLETE - ECHO4
+# COUVERTURE E2E COMPLETE - EkoAI
 
 ## 1) Snapshot actuel
 

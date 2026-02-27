@@ -14,8 +14,8 @@ Use these templates to replace the default Supabase Auth emails:
    - `Reset password`
 4. Paste the corresponding HTML from this folder.
 5. Set subjects:
-   - Confirm signup: `Confirm your Echo4 account`
-   - Reset password: `Reset your Echo4 password`
+   - Confirm signup: `Confirm your EkoAI account`
+   - Reset password: `Reset your EkoAI password`
 
 ## Required URL config
 

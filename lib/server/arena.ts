@@ -1,4 +1,4 @@
-﻿import OpenAI from "openai";
+import OpenAI from "openai";
 
 export type ArenaAnswerMode = "mcq" | "text";
 export type ArenaVerdict = "correct" | "partial" | "wrong";
@@ -112,7 +112,7 @@ const DIFFICULTY_TIER_MAP: Record<ArenaDifficultyTier, number> = {
 };
 
 const TOPIC_SYSTEM_PROMPT_TEMPLATE = [
-  "You are the Echo Arena quiz topic architect.",
+  "You are the EkoArena quiz topic architect.",
   "Generate diverse, concrete quiz topics for competitive rounds.",
   "Output strict JSON only.",
   "Forbidden pattern: do not focus on capital-city questions.",
@@ -121,7 +121,7 @@ const TOPIC_SYSTEM_PROMPT_TEMPLATE = [
 ].join(" ");
 
 const QUESTION_SYSTEM_PROMPT_TEMPLATE = [
-  "You are the Echo Arena quiz question engine.",
+  "You are the EkoArena quiz question engine.",
   "Generate objective, unambiguous questions with one verifiable answer.",
   "Output strict JSON only.",
   "Enforce diversity in question style and structure.",
@@ -222,21 +222,21 @@ type FlagCountry = {
 };
 
 const FLAG_COUNTRIES: FlagCountry[] = [
-  { country: "France", flag: "🇫🇷", iso2: "fr", family: "vertical_tricolor", level: 1 },
-  { country: "Germany", flag: "🇩🇪", iso2: "de", family: "horizontal_tricolor", level: 1 },
-  { country: "Brazil", flag: "🇧🇷", iso2: "br", family: "diamond_globe", level: 1 },
-  { country: "United States", flag: "🇺🇸", iso2: "us", family: "stars_stripes", level: 1 },
-  { country: "Japan", flag: "🇯🇵", iso2: "jp", family: "sun_disc", level: 1 },
-  { country: "Nigeria", flag: "🇳🇬", iso2: "ng", family: "vertical_tricolor", level: 2 },
-  { country: "Romania", flag: "🇷🇴", iso2: "ro", family: "vertical_tricolor", level: 2 },
-  { country: "Chile", flag: "🇨🇱", iso2: "cl", family: "canton_star", level: 2 },
-  { country: "Norway", flag: "🇳🇴", iso2: "no", family: "nordic_cross", level: 2 },
-  { country: "Thailand", flag: "🇹🇭", iso2: "th", family: "horizontal_multiband", level: 2 },
-  { country: "Bhutan", flag: "🇧🇹", iso2: "bt", family: "diagonal_emblem", level: 3 },
-  { country: "Eswatini", flag: "🇸🇿", iso2: "sz", family: "emblem_bands", level: 3 },
-  { country: "Kiribati", flag: "🇰🇮", iso2: "ki", family: "bird_waves", level: 3 },
-  { country: "Moldova", flag: "🇲🇩", iso2: "md", family: "vertical_tricolor_emblem", level: 3 },
-  { country: "Papua New Guinea", flag: "🇵🇬", iso2: "pg", family: "diagonal_stars_bird", level: 3 },
+  { country: "France", flag: "????", iso2: "fr", family: "vertical_tricolor", level: 1 },
+  { country: "Germany", flag: "????", iso2: "de", family: "horizontal_tricolor", level: 1 },
+  { country: "Brazil", flag: "????", iso2: "br", family: "diamond_globe", level: 1 },
+  { country: "United States", flag: "????", iso2: "us", family: "stars_stripes", level: 1 },
+  { country: "Japan", flag: "????", iso2: "jp", family: "sun_disc", level: 1 },
+  { country: "Nigeria", flag: "????", iso2: "ng", family: "vertical_tricolor", level: 2 },
+  { country: "Romania", flag: "????", iso2: "ro", family: "vertical_tricolor", level: 2 },
+  { country: "Chile", flag: "????", iso2: "cl", family: "canton_star", level: 2 },
+  { country: "Norway", flag: "????", iso2: "no", family: "nordic_cross", level: 2 },
+  { country: "Thailand", flag: "????", iso2: "th", family: "horizontal_multiband", level: 2 },
+  { country: "Bhutan", flag: "????", iso2: "bt", family: "diagonal_emblem", level: 3 },
+  { country: "Eswatini", flag: "????", iso2: "sz", family: "emblem_bands", level: 3 },
+  { country: "Kiribati", flag: "????", iso2: "ki", family: "bird_waves", level: 3 },
+  { country: "Moldova", flag: "????", iso2: "md", family: "vertical_tricolor_emblem", level: 3 },
+  { country: "Papua New Guinea", flag: "????", iso2: "pg", family: "diagonal_stars_bird", level: 3 },
 ];
 
 const FLAG_COUNTRY_ALIASES: Record<string, string[]> = {

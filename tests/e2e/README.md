@@ -1,6 +1,6 @@
 # E2E Test Suite (Full Surface Coverage)
 
-This Playwright suite covers both critical flows and route-surface coverage for Echo4:
+This Playwright suite covers both critical flows and route-surface coverage for EkoAI:
 
 - Auth UX flows (signup/login)
 - UI route smoke coverage (`app/**/page.tsx`)

@@ -174,7 +174,7 @@ export default function LoginPage() {
           <div className="absolute -left-16 bottom-10 h-40 w-40 rounded-full bg-[var(--highlight-soft)] blur-3xl" />
 
           <p className="relative text-xs font-semibold uppercase tracking-[0.2em] text-[#dcfce9]">
-            Welcome to ECHO4
+            Welcome to EkoAI
           </p>
           <h1 className="relative mt-4 max-w-2xl text-4xl font-semibold leading-tight sm:text-5xl">
             Your AI conversations, powered by GPT-4o

@@ -78,7 +78,7 @@ export default function AdminAccessPage() {
     <div className="min-h-screen bg-[#020a1f] px-4 py-8 text-slate-100">
       <div className="mx-auto w-full max-w-xl rounded-3xl border border-emerald-300/25 bg-slate-950/80 p-5 shadow-[0_0_60px_rgba(16,185,129,0.14)] backdrop-blur-xl">
         <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-100/85">
-          Echo4
+          EkoAI
         </p>
         <h1 className="mt-2 text-2xl font-semibold text-slate-100">Admin Access</h1>
         <p className="mt-2 text-sm text-slate-300">{status}</p>

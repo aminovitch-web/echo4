@@ -1,7 +1,7 @@
-# GO LIVE Runbook - ECHO4 (Production)
+# GO LIVE Runbook - EkoAI (Production)
 
 ## 0) Scope
-This runbook is for launching ECHO4 in production with:
+This runbook is for launching EkoAI in production with:
 - Next.js app on Vercel
 - Supabase (Auth/DB/Storage/Realtime)
 - Stripe (Checkout + Webhook)

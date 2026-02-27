@@ -100,15 +100,15 @@ export default function Home() {
           <div className="absolute -left-16 bottom-8 h-40 w-40 rounded-full bg-[var(--highlight-soft)] blur-3xl" />
 
           <p className="relative text-xs font-semibold uppercase tracking-[0.2em] text-[#dffbe9]">
-            ECHO4 AI Workspace
+            EkoAI Workspace
           </p>
           <h1 className="relative mt-4 max-w-3xl text-4xl font-semibold leading-tight sm:text-5xl lg:text-6xl">
-            Think Smarter. Compete Harder.
+            EkoAI The Intelligent Workspace and Competitive EkoArena
           </h1>
           <p className="relative mt-5 max-w-2xl text-base text-[#d8efe0]">
-            Echo 4 is a GPT-4o powered AI workspace enhanced with a custom interaction layer for
-            smoother reasoning and structured conversations. Includes a real time competitive Arena
-            with multiplayer quiz and flag duels.
+            EkoAI is a GPT-4o powered AI workspace enhanced with a custom interaction layer for
+            smoother reasoning and structured conversations. EkoArena brings real time
+            multiplayer quiz and flag duels.
           </p>
           <div className="relative mt-8 flex flex-wrap gap-3">
             <Link
@@ -129,7 +129,7 @@ export default function Home() {
         <section data-reveal className="reveal-on-scroll">
           <header className="mb-6">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[var(--accent)]">
-              Why Echo 4
+              Why EkoAI
             </p>
             <h2 className="mt-2 text-3xl font-semibold text-[var(--primary)]">More Than Just Chat</h2>
           </header>
@@ -142,7 +142,7 @@ export default function Home() {
               </p>
             </article>
             <article className="feature-card-premium rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-[var(--shadow-soft)]">
-              <h3 className="text-lg font-semibold text-[var(--primary)]">Echo Arena</h3>
+              <h3 className="text-lg font-semibold text-[var(--primary)]">EkoArena</h3>
               <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">
                 Compete in real time multiplayer quiz duels, ranked flag battles, and AI
                 challenges. Climb the leaderboard and test your knowledge under pressure.

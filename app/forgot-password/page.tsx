@@ -100,7 +100,7 @@ export default function ForgotPasswordPage() {
             Account Recovery
           </p>
           <h1 className="relative mt-4 max-w-2xl text-4xl font-semibold leading-tight sm:text-5xl">
-            Reset your ECHO4 password
+            Reset your EkoAI password
           </h1>
           <p className="relative mt-5 max-w-xl text-base text-[#d8efe0]">
             Enter your email and we will send you a secure link to set a new password.
