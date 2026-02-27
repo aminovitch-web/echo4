@@ -20,6 +20,7 @@ const getExpectedCommit = (): string => {
 };
 
 const normalizeBaseUrl = (raw: string): string => raw.replace(/\/+$/, "");
+const shortSha = (sha: string): string => sha.slice(0, 7);
 
 const fetchBuildInfo = async (baseUrl: string): Promise<BuildInfoResponse> => {
   const response = await fetch(`${baseUrl}/api/build-info`, {
@@ -66,7 +67,11 @@ const main = async () => {
         throw new Error("Production /api/build-info returned no commitSha");
       }
 
-      if (payload.commitSha === expectedCommit) {
+      const sameCommit =
+        payload.commitSha === expectedCommit ||
+        shortSha(payload.commitSha) === shortSha(expectedCommit);
+
+      if (sameCommit) {
         process.stdout.write(
           `Production is synced on attempt ${attempt}. deploymentId=${payload.deploymentId ?? "n/a"}\n`
         );
