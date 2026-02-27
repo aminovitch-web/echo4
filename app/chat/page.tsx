@@ -7428,7 +7428,7 @@ export default function ChatPage() {
                   onClick={openBuyCreditsLightbox}
                   className="mt-1 flex w-full items-center rounded-xl px-3 py-2 text-left text-sm text-emerald-100 transition hover:bg-emerald-500/15"
                 >
-                  Buy AI Credits
+                  ⚡ Buy AI Credits
                 </button>
                 <button
                   type="button"
@@ -8058,7 +8058,7 @@ export default function ChatPage() {
               <div className="mb-4 flex items-start justify-between gap-3">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-100/80">
-                    Buy AI Credits
+                    ⚡ Buy AI Credits
                   </p>
                   <h3 className="mt-1 text-xl font-semibold text-slate-100">
                     Pick a credit pack and continue to Stripe
