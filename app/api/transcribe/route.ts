@@ -13,7 +13,7 @@ import {
   safeLogSystemEvent,
   touchUserLastActivity,
 } from "@/lib/server/admin-observability";
-import { logSecurityEvent } from "@/lib/server/admin";
+import { getAdminSessionModeForUser, logSecurityEvent } from "@/lib/server/admin";
 import { createAiDisabledResponse, getSystemSettings } from "@/lib/server/system-settings";
 
 export const runtime = "nodejs";
@@ -131,9 +131,41 @@ export async function POST(request: Request) {
   void touchUserLastActivity(user.id);
 
   let accessDecision: Awaited<ReturnType<typeof canUserSendMessage>>;
+  let isAdminUnlimitedMode = false;
 
   try {
-    accessDecision = await canUserSendMessage(user.id);
+    const adminMode = await getAdminSessionModeForUser(request, user.id);
+    if (adminMode === "unlimited") {
+      isAdminUnlimitedMode = true;
+      accessDecision = {
+        allowed: true,
+        reason: "active_subscription",
+        activePlan: {
+          userId: user.id,
+          planId: "super_admin_unlimited",
+          status: "active",
+          currentPeriodStart: null,
+          currentPeriodEnd: null,
+          stripeCustomerId: null,
+          stripeSubscriptionId: null,
+          displayName: "Super Admin Unlimited",
+          monthlyCredits: null,
+          priceCents: 0,
+          currency: "eur",
+          stripePriceId: null,
+        },
+        trialMessagesUsed: 0,
+        trialMessagesRemaining: 0,
+        creditsRemaining: 999999,
+        enforcedModel: null,
+        allowedModels: ["gpt-4o-mini", "gpt-4o", "gpt-4.1"],
+        creditsLocked: false,
+        dailyCreditCap: null,
+        dailyCreditsUsed: 0,
+      };
+    } else {
+      accessDecision = await canUserSendMessage(user.id);
+    }
   } catch {
     return NextResponse.json(
       { error: "Failed to evaluate access permissions." },
@@ -177,7 +209,7 @@ export async function POST(request: Request) {
     );
   }
 
-  if (accessDecision.reason !== "active_subscription") {
+  if (!isAdminUnlimitedMode && accessDecision.reason !== "active_subscription") {
     return NextResponse.json(
       {
         error:
@@ -192,31 +224,33 @@ export async function POST(request: Request) {
   }
 
   let remainingCreditsAfterDebit: number | null = accessDecision.creditsRemaining;
-  try {
-    remainingCreditsAfterDebit = await consumeSubscriptionCredit(user.id, 1, {
-      operation: "credit_debit",
-      reason: "voice_transcription_subscription",
-      source: "api.transcribe.post",
-      metadata: {
-        transcription_model: TRANSCRIPTION_MODEL,
-      },
-    });
-  } catch {
-    return NextResponse.json(
-      { error: "Failed to consume subscription credits." },
-      { status: 500 }
-    );
-  }
+  if (!isAdminUnlimitedMode) {
+    try {
+      remainingCreditsAfterDebit = await consumeSubscriptionCredit(user.id, 1, {
+        operation: "credit_debit",
+        reason: "voice_transcription_subscription",
+        source: "api.transcribe.post",
+        metadata: {
+          transcription_model: TRANSCRIPTION_MODEL,
+        },
+      });
+    } catch {
+      return NextResponse.json(
+        { error: "Failed to consume subscription credits." },
+        { status: 500 }
+      );
+    }
 
-  if (remainingCreditsAfterDebit === null) {
-    return NextResponse.json(
-      {
-        error: "No credits remaining for this billing period.",
-        paywall: true,
-        credits_remaining: 0,
-      },
-      { status: 402 }
-    );
+    if (remainingCreditsAfterDebit === null) {
+      return NextResponse.json(
+        {
+          error: "No credits remaining for this billing period.",
+          paywall: true,
+          credits_remaining: 0,
+        },
+        { status: 402 }
+      );
+    }
   }
 
   let formData: FormData;

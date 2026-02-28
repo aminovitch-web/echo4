@@ -44,10 +44,12 @@ export async function POST(request: Request) {
       authenticated: true,
       role: guard.role,
       user_id: guard.userId,
+      mode: "standard",
     });
     setAdminSessionCookie(response, {
       userId: guard.userId,
       role: guard.role,
+      mode: "standard",
     });
 
     void logAdminAction({
@@ -88,6 +90,7 @@ export async function GET(request: Request) {
       authenticated: true,
       role: guard.role,
       user_id: guard.userId,
+      mode: guard.mode,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to validate admin session.";

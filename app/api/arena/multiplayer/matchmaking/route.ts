@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
+import { getAdminSessionModeForUser } from "@/lib/server/admin";
 import { assertArenaAccess, isArenaAccessLimitError } from "@/lib/server/arena-access";
 import { enforceArenaRateLimit } from "@/lib/server/arena-rate-limit";
 import { joinRandomMultiplayerRoom } from "@/lib/server/arena-multiplayer";
@@ -72,7 +73,10 @@ export async function POST(request: Request) {
       return rateLimitResponse;
     }
 
-    await assertArenaAccess(user.id);
+    const adminMode = await getAdminSessionModeForUser(request, user.id).catch(() => null);
+    await assertArenaAccess(user.id, {
+      adminUnlimited: adminMode === "unlimited",
+    });
 
     let body: MatchmakingBody;
     try {

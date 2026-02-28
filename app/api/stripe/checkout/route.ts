@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import Stripe from "stripe";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
+import { getAdminSessionModeForUser } from "@/lib/server/admin";
 import { enforceApiRateLimit } from "@/lib/server/api-rate-limit";
 import {
   ACTIVE_SUBSCRIPTION_STATUSES,
@@ -113,6 +114,14 @@ export async function POST(request: Request) {
     });
     if (rateLimitResponse) {
       return rateLimitResponse;
+    }
+
+    const adminMode = await getAdminSessionModeForUser(request, user.id).catch(() => null);
+    if (adminMode === "unlimited") {
+      return NextResponse.json(
+        { error: "Super admin unlimited mode is active. Subscription checkout is disabled." },
+        { status: 409 }
+      );
     }
 
     let body: CheckoutBody;

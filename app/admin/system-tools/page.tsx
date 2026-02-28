@@ -17,6 +17,12 @@ type SystemSettingsResponse = {
   error?: string;
 };
 
+type AdminModeResponse = {
+  mode?: "standard" | "unlimited";
+  can_set_unlimited?: boolean;
+  error?: string;
+};
+
 const parseApiError = (payload: unknown): string | null => {
   if (!payload || typeof payload !== "object") {
     return null;
@@ -48,6 +54,11 @@ export default function AdminSystemToolsPage() {
   const [error, setError] = useState("");
   const [result, setResult] = useState<unknown>(null);
   const [settingsError, setSettingsError] = useState("");
+  const [adminModeError, setAdminModeError] = useState("");
+  const [adminModeLoading, setAdminModeLoading] = useState(true);
+  const [adminModeSaving, setAdminModeSaving] = useState(false);
+  const [adminMode, setAdminMode] = useState<"standard" | "unlimited">("standard");
+  const [canSetUnlimited, setCanSetUnlimited] = useState(false);
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsUpdatedAt, setSettingsUpdatedAt] = useState<string | null>(null);
@@ -94,8 +105,69 @@ export default function AdminSystemToolsPage() {
     }
   };
 
+  const loadAdminMode = async () => {
+    setAdminModeLoading(true);
+    setAdminModeError("");
+
+    try {
+      const response = await fetch("/api/admin/mode", { method: "GET" });
+      const payload = (await response.json().catch(() => ({}))) as AdminModeResponse;
+      if (!response.ok) {
+        throw new Error(parseApiError(payload) || `Failed to load admin mode (HTTP ${response.status}).`);
+      }
+
+      setAdminMode(payload.mode === "unlimited" ? "unlimited" : "standard");
+      setCanSetUnlimited(payload.can_set_unlimited === true);
+    } catch (adminModeLoadError) {
+      setAdminModeError(
+        adminModeLoadError instanceof Error
+          ? adminModeLoadError.message
+          : "Failed to load admin mode."
+      );
+    } finally {
+      setAdminModeLoading(false);
+    }
+  };
+
+  const updateAdminMode = async (nextMode: "standard" | "unlimited") => {
+    setAdminModeSaving(true);
+    setAdminModeError("");
+
+    try {
+      const response = await fetch("/api/admin/mode", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ mode: nextMode }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as AdminModeResponse;
+      if (!response.ok) {
+        throw new Error(parseApiError(payload) || `Failed to update admin mode (HTTP ${response.status}).`);
+      }
+
+      const resolvedMode = payload.mode === "unlimited" ? "unlimited" : "standard";
+      setAdminMode(resolvedMode);
+      setCanSetUnlimited(payload.can_set_unlimited === true);
+      setResult({
+        ok: true,
+        action: "update_admin_mode",
+        mode: resolvedMode,
+      });
+    } catch (adminModeUpdateError) {
+      setAdminModeError(
+        adminModeUpdateError instanceof Error
+          ? adminModeUpdateError.message
+          : "Failed to update admin mode."
+      );
+    } finally {
+      setAdminModeSaving(false);
+    }
+  };
+
   useEffect(() => {
     void loadSystemSettings();
+    void loadAdminMode();
   }, []);
 
   const updateSystemSettings = async (nextSettings: {
@@ -243,6 +315,72 @@ export default function AdminSystemToolsPage() {
           {settingsError}
         </div>
       ) : null}
+      {adminModeError ? (
+        <div className="rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-100">
+          {adminModeError}
+        </div>
+      ) : null}
+
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-medium text-slate-100">Admin access mode</p>
+            <p className="mt-1 text-xs text-slate-400">
+              `User mode` applies normal product limits. `Super admin unlimited` bypasses chat and Arena limits for your admin session only.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              void loadAdminMode();
+            }}
+            disabled={adminModeLoading || adminModeSaving}
+            className="rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-300/35 hover:text-emerald-100 disabled:opacity-60"
+          >
+            Reload mode
+          </button>
+        </div>
+
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          <button
+            type="button"
+            disabled={adminModeLoading || adminModeSaving || adminMode === "standard"}
+            onClick={() => {
+              void updateAdminMode("standard");
+            }}
+            className="rounded-xl border border-slate-700/85 bg-slate-950/80 px-3 py-3 text-left transition hover:border-emerald-300/35 disabled:opacity-60"
+          >
+            <p className="text-xs uppercase tracking-[0.1em] text-slate-500">User mode</p>
+            <p className="mt-1 text-sm font-medium text-slate-100">Standard restrictions</p>
+            <p className="mt-1 text-xs text-slate-400">Uses real credits, subscriptions and Arena access rules.</p>
+          </button>
+
+          <button
+            type="button"
+            disabled={
+              adminModeLoading ||
+              adminModeSaving ||
+              !canSetUnlimited ||
+              adminMode === "unlimited"
+            }
+            onClick={() => {
+              void updateAdminMode("unlimited");
+            }}
+            className="rounded-xl border border-emerald-300/35 bg-emerald-500/10 px-3 py-3 text-left transition hover:bg-emerald-500/20 disabled:opacity-60"
+          >
+            <p className="text-xs uppercase tracking-[0.1em] text-emerald-100/80">Super admin mode</p>
+            <p className="mt-1 text-sm font-medium text-emerald-100">Unlimited access</p>
+            <p className="mt-1 text-xs text-emerald-100/75">Bypasses chat credits, Arena lock and checkout requirements.</p>
+          </button>
+        </div>
+
+        <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300">
+          Active mode:{" "}
+          <span className="font-medium text-emerald-100">
+            {adminModeLoading ? "Loading..." : adminMode === "unlimited" ? "Super admin unlimited" : "User mode"}
+          </span>
+        </div>
+      </section>
 
       <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

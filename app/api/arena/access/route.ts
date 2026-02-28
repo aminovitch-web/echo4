@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
-import { getArenaAccessState } from "@/lib/server/arena-access";
+import { getAdminSessionModeForUser } from "@/lib/server/admin";
+import { getArenaAccessStateWithOverride } from "@/lib/server/arena-access";
 
 export const runtime = "nodejs";
 
@@ -28,7 +29,10 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
     }
 
-    const access = await getArenaAccessState(user.id);
+    const adminMode = await getAdminSessionModeForUser(request, user.id).catch(() => null);
+    const access = await getArenaAccessStateWithOverride(user.id, {
+      adminUnlimited: adminMode === "unlimited",
+    });
     return NextResponse.json({ access });
   } catch (error) {
     return NextResponse.json(

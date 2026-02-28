@@ -20,6 +20,10 @@ export type ArenaAccessState = {
   upgrade_url: string;
 };
 
+type ArenaAccessOptions = {
+  adminUnlimited?: boolean;
+};
+
 const DEFAULT_FREE_LIMIT = 1;
 const DEFAULT_UPGRADE_URL = "/chat?open_subscriptions=1";
 const DEFAULT_UNLIMITED_PLAN_IDS = ["regular", "power", "pro_plus"];
@@ -147,6 +151,28 @@ const isRegularOrAbovePlan = (planId: string | null | undefined) => {
 };
 
 export const getArenaAccessState = async (userId: string): Promise<ArenaAccessState> => {
+  return getArenaAccessStateWithOptions(userId, {});
+};
+
+const getArenaAccessStateWithOptions = async (
+  userId: string,
+  options: ArenaAccessOptions
+): Promise<ArenaAccessState> => {
+  if (options.adminUnlimited) {
+    return {
+      code: ARENA_ACCESS_LIMIT_CODE,
+      subscription_tier: "regular_plus",
+      active_plan_id: "super_admin_unlimited",
+      active_plan_name: "Super Admin Unlimited",
+      free_limit: getArenaFreeLimit(),
+      completed_matches: 0,
+      remaining_matches: null,
+      unlimited_access: true,
+      locked: false,
+      upgrade_url: getArenaUpgradeUrl(),
+    };
+  }
+
   const [activePlan, completedMatches] = await Promise.all([
     getUserActivePlan(userId),
     getCompletedMatchesCount(userId),
@@ -185,8 +211,16 @@ export class ArenaAccessLimitError extends Error {
 export const isArenaAccessLimitError = (error: unknown): error is ArenaAccessLimitError =>
   error instanceof ArenaAccessLimitError;
 
-export const assertArenaAccess = async (userId: string) => {
-  const access = await getArenaAccessState(userId);
+export const getArenaAccessStateWithOverride = async (
+  userId: string,
+  options?: ArenaAccessOptions
+) => getArenaAccessStateWithOptions(userId, options ?? {});
+
+export const assertArenaAccess = async (
+  userId: string,
+  options?: ArenaAccessOptions
+) => {
+  const access = await getArenaAccessStateWithOptions(userId, options ?? {});
   if (access.locked) {
     throw new ArenaAccessLimitError(access);
   }

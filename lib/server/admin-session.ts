@@ -1,10 +1,12 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 export type AdminRole = "admin" | "super_admin";
+export type AdminExperienceMode = "standard" | "unlimited";
 
 export type AdminSessionPayload = {
   userId: string;
   role: AdminRole;
+  mode: AdminExperienceMode;
   iat: number;
   exp: number;
 };
@@ -40,10 +42,13 @@ const safeSignatureEquals = (expected: string, received: string) => {
 
 const isValidRole = (value: unknown): value is AdminRole =>
   value === "admin" || value === "super_admin";
+const isValidMode = (value: unknown): value is AdminExperienceMode =>
+  value === "standard" || value === "unlimited";
 
 export const createAdminSessionToken = (input: {
   userId: string;
   role: AdminRole;
+  mode?: AdminExperienceMode;
   nowSeconds?: number;
   ttlSeconds?: number;
 }) => {
@@ -59,6 +64,7 @@ export const createAdminSessionToken = (input: {
   const payload: AdminSessionPayload = {
     userId: input.userId,
     role: input.role,
+    mode: isValidMode(input.mode) ? input.mode : "standard",
     iat: nowSeconds,
     exp: nowSeconds + ttlSeconds,
   };
@@ -101,6 +107,8 @@ export const verifyAdminSessionToken = (token: string | null | undefined) => {
   }
 
   const payload = parsed as Partial<AdminSessionPayload>;
+  const parsedMode = isValidMode(payload.mode) ? payload.mode : "standard";
+
   if (
     typeof payload.userId !== "string" ||
     payload.userId.trim().length === 0 ||
@@ -119,6 +127,7 @@ export const verifyAdminSessionToken = (token: string | null | undefined) => {
   return {
     userId: payload.userId,
     role: payload.role,
+    mode: parsedMode,
     iat: Math.floor(payload.iat),
     exp: Math.floor(payload.exp),
   } as AdminSessionPayload;

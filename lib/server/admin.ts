@@ -4,6 +4,7 @@ import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
 import {
   ADMIN_SESSION_COOKIE_NAME,
   ADMIN_SESSION_TTL_SECONDS,
+  type AdminExperienceMode,
   type AdminRole,
   createAdminSessionToken,
   verifyAdminSessionToken,
@@ -19,6 +20,7 @@ type AdminGuardSuccess = {
   userId: string;
   email: string | null;
   role: AdminRole;
+  mode: AdminExperienceMode;
 };
 
 type AdminGuardFailure = {
@@ -217,6 +219,7 @@ export const requireAdminFromBearer = async (
     userId: user.id,
     email: typeof user.email === "string" ? user.email : null,
     role,
+    mode: "standard",
   };
 };
 
@@ -265,16 +268,41 @@ export const requireAdminFromSessionCookie = async (
     userId: parsedSession.userId,
     email,
     role,
+    mode: parsedSession.mode,
   };
+};
+
+export const getAdminSessionModeForUser = async (request: Request, userId: string) => {
+  let sessionToken: string | null = null;
+
+  try {
+    const cookieStore = await cookies();
+    sessionToken = cookieStore.get(ADMIN_SESSION_COOKIE_NAME)?.value ?? null;
+  } catch {
+    sessionToken = parseCookieValueFromRequest(request, ADMIN_SESSION_COOKIE_NAME);
+  }
+
+  const parsedSession = verifyAdminSessionToken(sessionToken);
+  if (!parsedSession || parsedSession.userId !== userId) {
+    return null;
+  }
+
+  const role = await getAdminRoleByUserId(parsedSession.userId);
+  if (role !== "super_admin") {
+    return null;
+  }
+
+  return parsedSession.mode;
 };
 
 export const setAdminSessionCookie = (
   response: NextResponse,
-  input: { userId: string; role: AdminRole }
+  input: { userId: string; role: AdminRole; mode?: AdminExperienceMode }
 ) => {
   const token = createAdminSessionToken({
     userId: input.userId,
     role: input.role,
+    mode: input.mode,
     ttlSeconds: ADMIN_SESSION_TTL_SECONDS,
   });
 

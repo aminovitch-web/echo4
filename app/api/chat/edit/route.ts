@@ -27,7 +27,7 @@ import {
   safeLogSystemEvent,
   touchUserLastActivity,
 } from "@/lib/server/admin-observability";
-import { logSecurityEvent } from "@/lib/server/admin";
+import { getAdminSessionModeForUser, logSecurityEvent } from "@/lib/server/admin";
 import { createAiDisabledResponse, getSystemSettings } from "@/lib/server/system-settings";
 
 export const runtime = "nodejs";
@@ -200,9 +200,41 @@ export async function POST(request: Request) {
   void touchUserLastActivity(user.id);
 
   let accessDecision: Awaited<ReturnType<typeof canUserSendMessage>>;
+  let isAdminUnlimitedMode = false;
 
   try {
-    accessDecision = await canUserSendMessage(user.id);
+    const adminMode = await getAdminSessionModeForUser(request, user.id);
+    if (adminMode === "unlimited") {
+      isAdminUnlimitedMode = true;
+      accessDecision = {
+        allowed: true,
+        reason: "active_subscription",
+        activePlan: {
+          userId: user.id,
+          planId: "super_admin_unlimited",
+          status: "active",
+          currentPeriodStart: null,
+          currentPeriodEnd: null,
+          stripeCustomerId: null,
+          stripeSubscriptionId: null,
+          displayName: "Super Admin Unlimited",
+          monthlyCredits: null,
+          priceCents: 0,
+          currency: "eur",
+          stripePriceId: null,
+        },
+        trialMessagesUsed: 0,
+        trialMessagesRemaining: 0,
+        creditsRemaining: 999999,
+        enforcedModel: null,
+        allowedModels: ["gpt-4o-mini", "gpt-4o", "gpt-4.1"],
+        creditsLocked: false,
+        dailyCreditCap: null,
+        dailyCreditsUsed: 0,
+      };
+    } else {
+      accessDecision = await canUserSendMessage(user.id);
+    }
   } catch {
     return NextResponse.json(
       { error: "Failed to evaluate access permissions." },
@@ -285,9 +317,10 @@ export async function POST(request: Request) {
   let remainingCreditsAfterDebit = accessDecision.creditsRemaining ?? null;
 
   if (
-    accessDecision.reason === "active_subscription" ||
-    accessDecision.reason === "trial" ||
-    accessDecision.reason === "credit_pack"
+    !isAdminUnlimitedMode &&
+    (accessDecision.reason === "active_subscription" ||
+      accessDecision.reason === "trial" ||
+      accessDecision.reason === "credit_pack")
   ) {
     try {
       remainingCreditsAfterDebit = await consumeSubscriptionCredit(user.id, 1, {
