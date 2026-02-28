@@ -1,6 +1,6 @@
 "use client";
 
-type OAuthProvider = "google" | "apple";
+type OAuthProvider = "google" | "azure" | "github";
 
 type OAuthProviderButtonProps = {
   provider: OAuthProvider;
@@ -36,7 +36,23 @@ function GoogleIcon() {
   );
 }
 
-function AppleIcon() {
+function MicrosoftIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      className="h-5 w-5"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <rect x="3" y="3" width="8" height="8" fill="#F25022" />
+      <rect x="13" y="3" width="8" height="8" fill="#7FBA00" />
+      <rect x="3" y="13" width="8" height="8" fill="#00A4EF" />
+      <rect x="13" y="13" width="8" height="8" fill="#FFB900" />
+    </svg>
+  );
+}
+
+function GitHubIcon() {
   return (
     <svg
       viewBox="0 0 24 24"
@@ -46,7 +62,7 @@ function AppleIcon() {
     >
       <path
         fill="currentColor"
-        d="M16.37 12.66c.03 3.28 2.88 4.37 2.91 4.38-.02.08-.45 1.55-1.5 3.08-.9 1.32-1.84 2.64-3.3 2.67-1.44.03-1.9-.86-3.54-.86-1.65 0-2.16.83-3.52.89-1.41.05-2.49-1.42-3.4-2.74-1.85-2.67-3.25-7.54-1.36-10.81.93-1.62 2.6-2.64 4.41-2.67 1.38-.03 2.68.93 3.54.93.85 0 2.44-1.15 4.12-.98.7.03 2.67.28 3.94 2.13-.1.06-2.35 1.37-2.33 4.08Zm-2.78-7.96c.76-.92 1.27-2.2 1.13-3.47-1.09.04-2.4.73-3.18 1.65-.7.81-1.31 2.11-1.15 3.35 1.22.1 2.45-.62 3.2-1.53Z"
+        d="M12 .5a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.23c-3.35.73-4.06-1.43-4.06-1.43-.55-1.4-1.34-1.77-1.34-1.77-1.09-.75.08-.73.08-.73 1.2.09 1.83 1.24 1.83 1.24 1.08 1.84 2.82 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.68-.31-5.5-1.34-5.5-5.97 0-1.32.47-2.39 1.24-3.24-.12-.31-.54-1.58.12-3.29 0 0 1.01-.32 3.3 1.24a11.5 11.5 0 0 1 6 0c2.29-1.56 3.3-1.24 3.3-1.24.66 1.71.24 2.98.12 3.29.77.85 1.24 1.92 1.24 3.24 0 4.64-2.83 5.66-5.52 5.96.43.37.82 1.11.82 2.24v3.32c0 .32.21.7.83.58A12 12 0 0 0 12 .5Z"
       />
     </svg>
   );
@@ -57,23 +73,25 @@ export default function OAuthProviderButton({
   disabled = false,
   onClick,
 }: OAuthProviderButtonProps) {
-  const isGoogle = provider === "google";
-  const label = isGoogle ? "Continue with Google" : "Continue with Apple";
+  const labelMap: Record<OAuthProvider, string> = {
+    google: "Continue with Google",
+    azure: "Continue with Microsoft",
+    github: "Continue with GitHub",
+  };
+  const label = labelMap[provider];
 
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`inline-flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-3 text-base font-medium transition disabled:cursor-not-allowed disabled:opacity-70 ${
-        isGoogle
-          ? "border-[#d6d6d6] bg-white text-[#1f1f1f] hover:bg-[#f7f7f7]"
-          : "border-black/80 bg-black text-white hover:bg-[#111111]"
-      }`}
+      className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-base font-medium text-[var(--primary)] transition hover:border-[var(--accent)] hover:bg-[var(--surface-soft)] disabled:cursor-not-allowed disabled:opacity-70"
       aria-label={label}
       title={label}
     >
-      {isGoogle ? <GoogleIcon /> : <AppleIcon />}
+      {provider === "google" ? <GoogleIcon /> : null}
+      {provider === "azure" ? <MicrosoftIcon /> : null}
+      {provider === "github" ? <GitHubIcon /> : null}
       <span>{label}</span>
     </button>
   );

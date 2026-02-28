@@ -132,7 +132,7 @@ export default function LoginPage() {
     router.replace("/chat");
   };
 
-  const handleOAuthLogin = async (provider: "google" | "apple") => {
+  const handleOAuthLogin = async (provider: "google" | "azure" | "github") => {
     setLoading(true);
     setErrorMessage("");
 
@@ -274,11 +274,11 @@ export default function LoginPage() {
 
             <div className="flex items-center gap-3 text-xs uppercase tracking-[0.14em] text-[var(--muted)]">
               <span className="h-px flex-1 bg-[var(--border)]" />
-              <span>Or continue with</span>
+              <span>OR</span>
               <span className="h-px flex-1 bg-[var(--border)]" />
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3">
               <OAuthProviderButton
                 provider="google"
                 disabled={loading}
@@ -287,10 +287,17 @@ export default function LoginPage() {
                 }}
               />
               <OAuthProviderButton
-                provider="apple"
+                provider="azure"
                 disabled={loading}
                 onClick={() => {
-                  void handleOAuthLogin("apple");
+                  void handleOAuthLogin("azure");
+                }}
+              />
+              <OAuthProviderButton
+                provider="github"
+                disabled={loading}
+                onClick={() => {
+                  void handleOAuthLogin("github");
                 }}
               />
             </div>

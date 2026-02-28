@@ -107,7 +107,7 @@ export default function SignupPage() {
     setLoading(false);
   };
 
-  const handleOAuthSignup = async (provider: "google" | "apple") => {
+  const handleOAuthSignup = async (provider: "google" | "azure" | "github") => {
     setLoading(true);
     setSuccessMessage("");
     setErrorMessage("");
@@ -235,11 +235,11 @@ export default function SignupPage() {
 
             <div className="flex items-center gap-3 text-xs uppercase tracking-[0.14em] text-[var(--muted)]">
               <span className="h-px flex-1 bg-[var(--border)]" />
-              <span>Or continue with</span>
+              <span>OR</span>
               <span className="h-px flex-1 bg-[var(--border)]" />
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3">
               <OAuthProviderButton
                 provider="google"
                 disabled={loading}
@@ -248,10 +248,17 @@ export default function SignupPage() {
                 }}
               />
               <OAuthProviderButton
-                provider="apple"
+                provider="azure"
                 disabled={loading}
                 onClick={() => {
-                  void handleOAuthSignup("apple");
+                  void handleOAuthSignup("azure");
+                }}
+              />
+              <OAuthProviderButton
+                provider="github"
+                disabled={loading}
+                onClick={() => {
+                  void handleOAuthSignup("github");
                 }}
               />
             </div>
