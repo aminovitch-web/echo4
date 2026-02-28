@@ -289,6 +289,7 @@ export default function ArenaModeShell() {
       const accessToken = await withAuth();
       const response = await fetch("/api/arena/access", {
         method: "GET",
+        cache: "no-store",
         headers: {
           Authorization: `Bearer ${accessToken}`,
         },
@@ -463,6 +464,34 @@ export default function ArenaModeShell() {
     if (checkingSession) return;
     void loadArenaHistory();
   }, [checkingSession, historyMatchType, loadArenaHistory]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || checkingSession) {
+      return;
+    }
+
+    const onFocus = () => {
+      void loadArenaAccess();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void loadArenaAccess();
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void loadArenaAccess();
+    }, 15_000);
+
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [checkingSession, loadArenaAccess]);
 
   useEffect(() => {
     if (activeView !== "multiplayer" && multiplayerFocusMode) {

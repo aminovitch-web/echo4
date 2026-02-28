@@ -4,6 +4,8 @@ import { getAdminSessionModeForUser } from "@/lib/server/admin";
 import { getArenaAccessStateWithOverride } from "@/lib/server/arena-access";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 const getErrorMessage = (error: unknown, fallback: string) => {
   if (error instanceof Error && error.message.trim().length > 0) {
@@ -33,11 +35,23 @@ export async function GET(request: Request) {
     const access = await getArenaAccessStateWithOverride(user.id, {
       adminUnlimited: adminMode === "unlimited",
     });
-    return NextResponse.json({ access });
+    return NextResponse.json(
+      { access },
+      {
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
+      }
+    );
   } catch (error) {
     return NextResponse.json(
       { error: getErrorMessage(error, "Failed to load Arena access state.") },
-      { status: 500 }
+      {
+        status: 500,
+        headers: {
+          "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+        },
+      }
     );
   }
 }

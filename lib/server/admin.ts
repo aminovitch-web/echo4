@@ -32,6 +32,8 @@ export type AdminGuardResult = AdminGuardSuccess | AdminGuardFailure;
 
 export const isAdminRole = (value: unknown): value is AdminRole =>
   value === "admin" || value === "super_admin";
+const isAdminExperienceMode = (value: unknown): value is AdminExperienceMode =>
+  value === "standard" || value === "unlimited";
 
 const isMissingRelationOrColumnError = (error: unknown) => {
   if (!error || typeof error !== "object") {
@@ -187,6 +189,39 @@ const enforceRolePolicy = (
   return role === "super_admin";
 };
 
+const readModeFromRecord = (value: unknown): AdminExperienceMode | null => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+
+  const record = value as { mode?: unknown };
+  return isAdminExperienceMode(record.mode) ? record.mode : null;
+};
+
+const getPersistedAdminModeFromLogs = async (userId: string): Promise<AdminExperienceMode | null> => {
+  const adminClient = getSupabaseAdminClient();
+
+  const { data, error } = await adminClient
+    .from("admin_action_logs")
+    .select("payload_after, metadata")
+    .eq("admin_user_id", userId)
+    .eq("action_type", "update_admin_mode")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    if (isMissingRelationOrColumnError(error)) {
+      return null;
+    }
+    throw error;
+  }
+
+  return readModeFromRecord((data as { payload_after?: unknown } | null)?.payload_after) ??
+    readModeFromRecord((data as { metadata?: unknown } | null)?.metadata) ??
+    null;
+};
+
 export const requireAdminFromBearer = async (
   request: Request,
   options?: RequireAdminOptions
@@ -283,16 +318,21 @@ export const getAdminSessionModeForUser = async (request: Request, userId: strin
   }
 
   const parsedSession = verifyAdminSessionToken(sessionToken);
-  if (!parsedSession || parsedSession.userId !== userId) {
-    return null;
-  }
-
-  const role = await getAdminRoleByUserId(parsedSession.userId);
+  const role = await getAdminRoleByUserId(userId);
   if (role !== "super_admin") {
     return null;
   }
 
-  return parsedSession.mode;
+  const persistedMode = await getPersistedAdminModeFromLogs(userId).catch(() => null);
+  if (persistedMode) {
+    return persistedMode;
+  }
+
+  if (parsedSession && parsedSession.userId === userId) {
+    return parsedSession.mode;
+  }
+
+  return null;
 };
 
 export const setAdminSessionCookie = (

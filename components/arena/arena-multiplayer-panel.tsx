@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Image from "next/image";
 import { supabase } from "@/lib/supabase";
 
 type Status = "waiting" | "matched" | "active" | "revealing" | "finished" | "abandoned";
@@ -292,8 +293,13 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
     points: number;
     kind: "correct" | "wrong";
   } | null>(null);
+  const [isPageVisible, setIsPageVisible] = useState(() =>
+    typeof document === "undefined" ? true : document.visibilityState === "visible"
+  );
 
   const topicKeyRef = useRef("");
+  const refreshInFlightRef = useRef(false);
+  const lastRoomRefreshAtRef = useRef(0);
   const scoreRef = useRef<{ roomId: string | null; you: number; opp: number }>({
     roomId: null,
     you: 0,
@@ -380,13 +386,37 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
     []
   );
 
-  const refreshRoom = useCallback(async (roomId: string) => {
-    const payload = await authedFetch(`/api/arena/multiplayer/room/${encodeURIComponent(roomId)}`);
-    const nextRoom = (payload.room ?? null) as Room | null;
-    if (nextRoom) {
-      applyRoomState(nextRoom);
-    }
-  }, [applyRoomState, authedFetch]);
+  const refreshRoom = useCallback(
+    async (roomId: string, options?: { force?: boolean }) => {
+      if (!roomId) {
+        return;
+      }
+
+      const now = Date.now();
+      const minGapMs = isPageVisible ? 850 : 2_400;
+      if (!options?.force && now - lastRoomRefreshAtRef.current < minGapMs) {
+        return;
+      }
+      if (refreshInFlightRef.current) {
+        return;
+      }
+
+      refreshInFlightRef.current = true;
+      try {
+        const payload = await authedFetch(
+          `/api/arena/multiplayer/room/${encodeURIComponent(roomId)}`
+        );
+        const nextRoom = (payload.room ?? null) as Room | null;
+        if (nextRoom) {
+          applyRoomState(nextRoom);
+        }
+      } finally {
+        refreshInFlightRef.current = false;
+        lastRoomRefreshAtRef.current = Date.now();
+      }
+    },
+    [applyRoomState, authedFetch, isPageVisible]
+  );
 
   const subscribe = useCallback((roomId: string) => {
     if (channelRef.current) {
@@ -406,7 +436,7 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
               commitTs: payload.commit_timestamp,
             });
           }
-          void refreshRoom(roomId);
+          void refreshRoom(roomId, { force: true });
         }
       )
       .on(
@@ -420,7 +450,7 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
               commitTs: payload.commit_timestamp,
             });
           }
-          void refreshRoom(roomId);
+          void refreshRoom(roomId, { force: true });
         }
       )
       .subscribe();
@@ -444,11 +474,16 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
   const loadArenaAccess = useCallback(async () => {
     setLoadingArenaAccess(true);
     try {
-      const payload = await authedFetch("/api/arena/access");
-      setArenaAccess(normalizeArenaAccess(payload.access));
+      const payload = await authedFetch("/api/arena/access", {
+        cache: "no-store",
+      });
+      const nextAccess = normalizeArenaAccess(payload.access);
+      setArenaAccess(nextAccess);
+      return nextAccess;
     } catch (e) {
       const message = e instanceof Error ? e.message : "Failed to load Arena access state.";
       setError(message);
+      return null;
     } finally {
       setLoadingArenaAccess(false);
     }
@@ -482,8 +517,11 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
   const startMatchmaking = useCallback(async () => {
     if (loading) return;
     if (arenaAccess?.locked) {
-      setError("Free users can play 1 Arena match. Upgrade to Regular for unlimited competitive play.");
-      return;
+      const refreshedAccess = await loadArenaAccess();
+      if (refreshedAccess?.locked) {
+        setError("Free users can play 1 Arena match. Upgrade to Regular for unlimited competitive play.");
+        return;
+      }
     }
     const ok = await savePseudo();
     if (!ok) return;
@@ -513,7 +551,17 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
     } finally {
       setLoading(false);
     }
-  }, [applyRoomState, arenaAccess?.locked, authedFetch, loading, pseudoInput, savePseudo, selectedGameMode, subscribe]);
+  }, [
+    applyRoomState,
+    arenaAccess?.locked,
+    authedFetch,
+    loadArenaAccess,
+    loading,
+    pseudoInput,
+    savePseudo,
+    selectedGameMode,
+    subscribe,
+  ]);
 
   const submitAnswer = useCallback(async (timedOut = false) => {
     if (!room || room.status !== "active" || !room.current_question || room.you.answered || submittingRef.current) return;
@@ -534,7 +582,7 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
       const message = e instanceof Error ? e.message : "Failed to submit answer.";
       if (message.toLowerCase().includes("already submitted")) {
         setError("");
-        await refreshRoom(room.id);
+        await refreshRoom(room.id, { force: true });
       } else {
         setError(message);
       }
@@ -614,7 +662,7 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
     } finally {
       setVoteSubmitting(false);
     }
-  }, [applyRoomState, authedFetch, room?.id, voteSubmitting]);
+  }, [applyRoomState, authedFetch, room?.game_mode, room?.id, voteSubmitting]);
 
   const leaveCurrentSession = useCallback(async () => {
     if (!room?.id || leaving) return;
@@ -656,26 +704,76 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
   }, [loadArenaAccess, loadProfile]);
 
   useEffect(() => {
+    if (typeof document === "undefined") {
+      return;
+    }
+    const onVisibilityChange = () => {
+      setIsPageVisible(document.visibilityState === "visible");
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, []);
+
+  useEffect(() => {
     if (phase === "finished") {
       void loadArenaAccess();
     }
   }, [loadArenaAccess, phase]);
 
   useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    const onFocus = () => {
+      void loadArenaAccess();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void loadArenaAccess();
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (!room?.id) {
+        void loadArenaAccess();
+      }
+    }, 15_000);
+
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [loadArenaAccess, room?.id]);
+
+  useEffect(() => {
     if (phase !== "searching") return;
     const linesLength = selectedGameMode === "flag" ? FLAG_SEARCH_LINES.length : SEARCH_LINES.length;
     const id = window.setInterval(() => {
       setSearchLine((prev) => (prev + 1) % linesLength);
-      if (room?.id) void refreshRoom(room.id);
     }, 1500);
     return () => window.clearInterval(id);
-  }, [phase, refreshRoom, room?.id, selectedGameMode]);
+  }, [phase, selectedGameMode]);
 
   useEffect(() => {
     if (!room?.id || phase === "lobby" || phase === "finished") return;
-    const id = window.setInterval(() => void refreshRoom(room.id), phase === "duel" ? 1200 : 900);
+    const intervalMs =
+      phase === "duel" || phase === "revealing"
+        ? isPageVisible
+          ? 2_200
+          : 4_800
+        : isPageVisible
+          ? 3_000
+          : 7_000;
+    const id = window.setInterval(() => void refreshRoom(room.id), intervalMs);
     return () => window.clearInterval(id);
-  }, [phase, refreshRoom, room?.id]);
+  }, [isPageVisible, phase, refreshRoom, room?.id]);
 
   useEffect(() => {
     if (!room) return;
@@ -765,11 +863,17 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
     ) {
       return;
     }
+    const heartbeatIntervalMs =
+      room.status === "active" || room.status === "revealing"
+        ? 5_000
+        : isPageVisible
+          ? 6_500
+          : 9_000;
     const id = window.setInterval(() => {
       void heartbeat();
-    }, 5_000);
+    }, heartbeatIntervalMs);
     return () => window.clearInterval(id);
-  }, [heartbeat, room?.id, room?.status]);
+  }, [heartbeat, isPageVisible, room?.id, room?.status]);
 
   useEffect(() => {
     if (phase !== "voting" || !room?.topic_vote) return;
@@ -1308,9 +1412,12 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
               (room.current_question.flag_image_url || room.current_question.flag_emoji) ? (
                 <div className="relative z-10 mb-3 flex flex-col items-center gap-3 rounded-xl border border-slate-700/70 bg-slate-950/70 p-4 sm:p-5">
                   {room.current_question.flag_image_url ? (
-                    <img
+                    <Image
                       src={room.current_question.flag_image_url}
                       alt="Flag challenge"
+                      width={960}
+                      height={576}
+                      unoptimized
                       className={`h-auto transform-gpu rounded-xl border border-slate-700/80 object-contain shadow-[0_18px_48px_rgba(2,132,199,0.35)] transition-all duration-200 ${
                         isFocusMode
                           ? "max-h-[24vh] w-[min(74vw,860px)]"
@@ -1482,9 +1589,12 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
               {isFlagMode && (room.current_question?.flag_image_url || room.current_question?.flag_emoji) ? (
                 <div className="mb-3 flex flex-col items-center gap-2 rounded-xl border border-slate-700/70 bg-slate-950/70 p-3">
                   {room.current_question?.flag_image_url ? (
-                    <img
+                    <Image
                       src={room.current_question.flag_image_url}
                       alt="Flag challenge"
+                      width={960}
+                      height={576}
+                      unoptimized
                       className="h-auto max-h-[22vh] w-[min(72vw,820px)] transform-gpu rounded-xl border border-slate-700/80 object-contain shadow-[0_18px_48px_rgba(2,132,199,0.35)]"
                       style={{ aspectRatio: "5 / 3" }}
                       loading="lazy"
