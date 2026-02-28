@@ -42,7 +42,7 @@ export default function AuthNav() {
   if (loading) {
     return (
       <nav className="flex items-center gap-2">
-        <span className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--muted)]">
+        <span className="inline-flex h-11 items-center rounded-lg border border-[var(--border)] px-4 text-sm text-[var(--muted)] md:h-auto md:px-3 md:py-1.5 md:text-xs">
           Loading...
         </span>
       </nav>
@@ -54,13 +54,13 @@ export default function AuthNav() {
       <nav className="flex items-center gap-2">
         <Link
           href="/login"
-          className="btn-secondary rounded-lg px-3 py-1.5 text-xs font-medium transition"
+          className="btn-secondary inline-flex h-11 items-center rounded-lg px-4 text-sm font-medium transition md:h-auto md:px-3 md:py-1.5 md:text-xs"
         >
           Login
         </Link>
         <Link
           href="/signup"
-          className="btn-primary rounded-lg px-3 py-1.5 text-xs font-medium transition"
+          className="btn-primary inline-flex h-11 items-center rounded-lg px-4 text-sm font-medium transition md:h-auto md:px-3 md:py-1.5 md:text-xs"
         >
           Sign up
         </Link>
@@ -72,20 +72,20 @@ export default function AuthNav() {
     <nav className="flex items-center gap-2">
       <Link
         href="/chat"
-        className="btn-primary rounded-lg px-3 py-1.5 text-xs font-medium transition"
+        className="btn-primary inline-flex h-11 items-center rounded-lg px-4 text-sm font-medium transition md:h-auto md:px-3 md:py-1.5 md:text-xs"
       >
         Chat
       </Link>
       <Link
         href="/chat"
-        className="btn-secondary rounded-lg px-3 py-1.5 text-xs font-medium transition"
+        className="btn-secondary inline-flex h-11 items-center rounded-lg px-4 text-sm font-medium transition md:h-auto md:px-3 md:py-1.5 md:text-xs"
       >
         Settings
       </Link>
       <button
         type="button"
         onClick={handleLogout}
-        className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium text-[var(--muted)] transition hover:border-[var(--accent-soft)] hover:text-[var(--primary)]"
+        className="inline-flex h-11 items-center rounded-lg border border-[var(--border)] px-4 text-sm font-medium text-[var(--muted)] transition hover:border-[var(--accent-soft)] hover:text-[var(--primary)] md:h-auto md:px-3 md:py-1.5 md:text-xs"
       >
         Logout
       </button>

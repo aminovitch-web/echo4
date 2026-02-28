@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import PricingSection from "@/components/pricing-section";
@@ -378,10 +379,10 @@ export default function Home() {
         style={{ opacity: arenaBackgroundShift }}
       />
       <div className="relative z-10">
-        <section className="mx-auto w-full max-w-7xl space-y-20 py-6 sm:py-10">
+        <section className="mx-auto w-full max-w-7xl space-y-14 py-4 sm:space-y-20 sm:py-10">
           <article
             data-reveal
-            className="hero-panel reveal-on-scroll hero-panel-animated relative flex min-h-[460px] flex-col justify-center overflow-hidden rounded-3xl p-8 sm:p-10 lg:min-h-[520px] lg:p-16"
+            className="hero-panel reveal-on-scroll hero-panel-animated relative flex min-h-[360px] flex-col justify-center overflow-hidden rounded-3xl p-5 sm:p-10 lg:min-h-[520px] lg:p-16"
           >
             <div className="hero-gradient-shift pointer-events-none absolute inset-0 opacity-45" />
             <div className="absolute inset-x-10 top-10 h-px neon-line opacity-85" />
@@ -393,12 +394,12 @@ export default function Home() {
               <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#dffbe9]">
                 EkoAI Workspace
               </p>
-              <h1 className="mt-4 text-4xl font-semibold leading-tight sm:text-5xl lg:text-6xl">
+              <h1 className="mt-4 text-[2rem] font-semibold leading-[1.12] sm:text-5xl sm:leading-tight lg:text-6xl">
                 Structured intelligence for real work.
                 <br />
                 Competitive edge when you want it.
               </h1>
-              <p className="mt-5 max-w-2xl text-base text-[#d8efe0]">
+              <p className="mt-4 max-w-2xl text-sm text-[#d8efe0] sm:mt-5 sm:text-base">
                 Powered by GPT-4o and refined with our custom interaction layer. EkoAI delivers structured,
                 precise, usable conversations. EkoArena adds competitive pressure when you choose to test
                 yourself.
@@ -406,22 +407,22 @@ export default function Home() {
               <p className="mt-3 text-sm font-medium text-[#e8faef]">A proving ground for competitive minds.</p>
             </div>
 
-            <div className="relative z-10 mt-8 flex flex-wrap items-center gap-3">
+            <div className="relative z-10 mt-7 flex flex-col items-stretch gap-3 sm:mt-8 sm:flex-row sm:flex-wrap sm:items-center">
               <Link
                 href="/signup"
-                className="landing-cta landing-cta-primary rounded-xl border border-[#94f2c0] bg-[#1f382b] px-6 py-3 text-base font-semibold text-[#f8f3e7] transition hover:bg-[#162a20]"
+                className="landing-cta landing-cta-primary inline-flex h-11 w-full items-center justify-center rounded-xl border border-[#94f2c0] bg-[#1f382b] px-6 py-3 text-base font-semibold text-[#f8f3e7] transition hover:bg-[#162a20] sm:h-auto sm:w-auto"
               >
                 Start Free
               </Link>
               <a
                 href="#arena"
-                className="landing-cta rounded-xl border border-[#9fc8ae] bg-transparent px-6 py-3 text-base font-semibold text-[#e7f8ef] transition hover:bg-[#173126]/45"
+                className="landing-cta inline-flex h-11 w-full items-center justify-center rounded-xl border border-[#9fc8ae] bg-transparent px-6 py-3 text-base font-semibold text-[#e7f8ef] transition hover:bg-[#173126]/45 sm:h-auto sm:w-auto"
               >
                 Explore EkoArena
               </a>
               <a
                 href="#pricing"
-                className="text-sm font-semibold text-emerald-100 transition hover:text-emerald-50"
+                className="inline-flex h-11 items-center justify-center text-sm font-semibold text-emerald-100 transition hover:text-emerald-50 sm:h-auto sm:justify-start"
               >
                 See Pricing
               </a>
@@ -492,7 +493,7 @@ export default function Home() {
           <section
             id="chat"
             data-reveal
-            className="reveal-on-scroll scroll-mt-28 rounded-3xl border border-slate-800/80 bg-[linear-gradient(160deg,#06111d_0%,#0b1a28_55%,#101f2d_100%)] p-6 sm:p-10"
+            className="reveal-on-scroll scroll-mt-28 rounded-3xl border border-slate-800/80 bg-[linear-gradient(160deg,#06111d_0%,#0b1a28_55%,#101f2d_100%)] p-4 sm:p-10"
           >
             <header className="text-center">
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-cyan-100/80">Chat Workspace</p>
@@ -529,7 +530,7 @@ export default function Home() {
                 onMouseLeave={handleChatTiltLeave}
               >
                 <article
-                  className="chat-shot-frame overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-950/72 p-4"
+                  className="chat-shot-frame min-w-0 overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-950/72 p-3 sm:p-4"
                   style={{
                     transform: `perspective(1200px) rotateX(${chatTilt.rotateX.toFixed(
                       2
@@ -600,7 +601,7 @@ export default function Home() {
             <div className="mt-8 text-center">
               <Link
                 href="/chat"
-                className="landing-cta rounded-xl border border-cyan-300/45 bg-cyan-500/18 px-7 py-3 text-base font-semibold text-cyan-50 transition hover:bg-cyan-500/28"
+                className="landing-cta inline-flex h-11 w-full items-center justify-center rounded-xl border border-cyan-300/45 bg-cyan-500/18 px-7 py-3 text-base font-semibold text-cyan-50 transition hover:bg-cyan-500/28 sm:h-auto sm:w-auto"
               >
                 Open Chat
               </Link>
@@ -611,7 +612,7 @@ export default function Home() {
             id="arena"
             ref={arenaSectionRef}
             data-reveal
-            className="arena-cinematic-shell reveal-on-scroll scroll-mt-28 rounded-3xl border border-slate-800/80 bg-[linear-gradient(165deg,#040916_0%,#071228_58%,#1a1330_100%)] p-6 sm:p-10"
+            className="arena-cinematic-shell reveal-on-scroll scroll-mt-28 rounded-3xl border border-slate-800/80 bg-[linear-gradient(165deg,#040916_0%,#071228_58%,#1a1330_100%)] p-4 sm:p-10"
             style={{
               transform: `scale(${(0.98 + arenaBackgroundShift * 0.02).toFixed(4)})`,
             }}
@@ -658,11 +659,13 @@ export default function Home() {
                 <span className="arena-score-badge absolute right-5 top-5 z-10 rounded-full border border-violet-300/45 bg-violet-500/20 px-3 py-1 text-xs font-semibold text-violet-100">
                   Score 3 - 2
                 </span>
-                <img
+                <Image
                   key={activeShowcaseMode}
                   src={activeShowcase.image}
                   alt={activeShowcase.alt}
-                  className="arena-shot-fade h-full min-h-[520px] w-full rounded-xl object-cover"
+                  width={1536}
+                  height={864}
+                  className="arena-shot-fade h-full min-h-[230px] w-full rounded-xl object-cover sm:min-h-[360px] lg:min-h-[520px]"
                 />
               </div>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
@@ -678,9 +681,11 @@ export default function Home() {
                     }`}
                     aria-pressed={activeShowcaseMode === mode.id}
                   >
-                    <img
+                    <Image
                       src={mode.image}
                       alt={mode.alt}
+                      width={420}
+                      height={236}
                       className="marketing-thumb h-[118px] w-full rounded-lg object-cover"
                     />
                     <span className="pointer-events-none absolute inset-x-2 bottom-2 rounded-md bg-slate-950/78 px-2 py-1 text-xs font-semibold text-slate-100">
@@ -720,7 +725,7 @@ export default function Home() {
               <p className="mb-3 text-sm font-semibold text-sky-100">Prove it under pressure.</p>
               <Link
                 href="/ekoarena?demo=true"
-                className="landing-cta arena-cta-highlight rounded-xl border border-sky-300/45 bg-sky-500/20 px-7 py-3 text-base font-semibold text-sky-50 transition hover:bg-sky-500/32"
+                className="landing-cta arena-cta-highlight inline-flex h-11 w-full items-center justify-center rounded-xl border border-sky-300/45 bg-sky-500/20 px-7 py-3 text-base font-semibold text-sky-50 transition hover:bg-sky-500/32 sm:h-auto sm:w-auto"
               >
                 Enter EkoArena
               </Link>

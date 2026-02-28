@@ -21,11 +21,23 @@ export default function AppChrome({ children }: AppChromeProps) {
   const pathname = usePathname();
   const isLandingRoute = pathname === "/";
   const [activeAnchor, setActiveAnchor] = useState<string>("why");
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const isImmersiveRoute =
     pathname.startsWith("/chat") ||
     pathname.startsWith("/admin") ||
     pathname.startsWith("/ekoarena") ||
     pathname.startsWith("/arena");
+
+  useEffect(() => {
+    if (!isMobileMenuOpen) {
+      return;
+    }
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [isMobileMenuOpen]);
 
   useEffect(() => {
     if (!isLandingRoute) {
@@ -101,31 +113,79 @@ export default function AppChrome({ children }: AppChromeProps) {
                 </nav>
               )}
 
-              <AuthNav />
-            </div>
+              <div className="hidden md:block">
+                <AuthNav />
+              </div>
 
-            {isLandingRoute && (
-              <nav className="mt-3 flex items-center gap-2 overflow-x-auto pb-1 md:hidden">
-                {LANDING_ANCHORS.map((anchor) => {
-                  const isActive = activeAnchor === anchor.id;
-                  return (
-                    <a
-                      key={`mobile-${anchor.id}`}
-                      href={`#${anchor.id}`}
-                      className={`whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-                        isActive
-                          ? "border border-emerald-300/45 bg-emerald-400/10 text-[var(--primary)]"
-                          : "border border-transparent text-[var(--muted)]"
-                      }`}
-                    >
-                      {anchor.label}
-                    </a>
-                  );
-                })}
-              </nav>
-            )}
+              {isLandingRoute && (
+                <button
+                  type="button"
+                  aria-label={isMobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+                  aria-expanded={isMobileMenuOpen}
+                  onClick={() => setIsMobileMenuOpen((current) => !current)}
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--primary)] transition hover:border-[var(--accent-soft)] md:hidden"
+                >
+                  <span className="sr-only">Toggle menu</span>
+                  <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" aria-hidden="true">
+                    {isMobileMenuOpen ? (
+                      <path
+                        d="M6 6 18 18M18 6 6 18"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeWidth="1.8"
+                      />
+                    ) : (
+                      <>
+                        <path d="M4 7h16" stroke="currentColor" strokeLinecap="round" strokeWidth="1.8" />
+                        <path d="M4 12h16" stroke="currentColor" strokeLinecap="round" strokeWidth="1.8" />
+                        <path d="M4 17h16" stroke="currentColor" strokeLinecap="round" strokeWidth="1.8" />
+                      </>
+                    )}
+                  </svg>
+                </button>
+              )}
+            </div>
           </div>
         </header>
+      )}
+
+      {isLandingRoute && !isImmersiveRoute && (
+        <div
+          className={`fixed inset-0 z-30 bg-black/50 transition-opacity duration-300 md:hidden ${
+            isMobileMenuOpen ? "opacity-100" : "pointer-events-none opacity-0"
+          }`}
+          onClick={() => setIsMobileMenuOpen(false)}
+        >
+          <div
+            className={`absolute left-0 right-0 top-[61px] border-b border-[var(--border)] bg-[var(--surface)] p-4 shadow-[var(--shadow-soft)] transition-all duration-300 ${
+              isMobileMenuOpen ? "translate-y-0 opacity-100" : "-translate-y-3 opacity-0"
+            }`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <nav className="grid gap-2">
+              {LANDING_ANCHORS.map((anchor) => {
+                const isActive = activeAnchor === anchor.id;
+                return (
+                  <a
+                    key={`mobile-drawer-${anchor.id}`}
+                    href={`#${anchor.id}`}
+                    onClick={() => setIsMobileMenuOpen(false)}
+                    className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${
+                      isActive
+                        ? "border border-emerald-300/45 bg-emerald-400/10 text-[var(--primary)]"
+                        : "border border-transparent text-[var(--muted)] hover:text-[var(--primary)]"
+                    }`}
+                  >
+                    {anchor.label}
+                  </a>
+                );
+              })}
+            </nav>
+            <div className="mt-3 border-t border-[var(--border)] pt-3">
+              <AuthNav />
+            </div>
+          </div>
+        </div>
       )}
 
       {children}
