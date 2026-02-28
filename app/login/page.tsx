@@ -165,9 +165,9 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="app-shell flex min-h-screen items-center justify-center py-4 sm:py-10">
-      <section className="grid w-full max-w-7xl items-stretch gap-6 lg:grid-cols-2 lg:gap-12">
-        <article className="hero-panel relative hidden min-h-[400px] flex-col justify-center overflow-hidden rounded-3xl p-10 lg:flex lg:min-h-[440px] lg:p-16">
+    <main className="app-shell flex min-h-screen items-center justify-center py-8 sm:py-10">
+      <section className="grid w-full max-w-7xl items-center gap-8 lg:grid-cols-2 lg:gap-12">
+        <article className="hero-panel relative flex min-h-[400px] flex-col justify-center overflow-hidden rounded-3xl p-10 lg:min-h-[440px] lg:p-16">
           <div className="absolute inset-x-10 top-10 h-px neon-line opacity-80" />
           <div className="absolute bottom-12 right-10 h-px w-1/2 neon-line opacity-70" />
           <div className="absolute -right-16 -top-16 h-48 w-48 rounded-full bg-[var(--highlight-soft)] blur-3xl" />
@@ -197,7 +197,7 @@ export default function LoginPage() {
           </div>
         </article>
 
-        <section className="app-card mx-auto flex w-full max-w-xl flex-col justify-center rounded-3xl p-5 sm:p-8 lg:min-h-[440px] lg:max-w-none lg:p-12">
+        <section className="app-card flex min-h-[400px] flex-col justify-center rounded-3xl p-10 lg:min-h-[440px] lg:p-12">
           <div className="mb-7 flex items-center justify-between">
             <h2 className="text-2xl font-semibold text-[var(--primary)]">Account Access</h2>
             <p className="text-xs font-medium uppercase tracking-[0.16em] text-[var(--accent)]">
@@ -205,16 +205,16 @@ export default function LoginPage() {
             </p>
           </div>
 
-          <div className="mb-8 inline-flex w-full rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-1.5 sm:w-auto">
+          <div className="mb-8 inline-flex rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-1.5">
             <Link
               href="/login"
-              className="inline-flex h-11 flex-1 items-center justify-center rounded-lg bg-[var(--primary)] px-6 py-3 text-base font-medium text-[#f7f2e5] sm:h-auto sm:flex-none"
+              className="rounded-lg bg-[var(--primary)] px-6 py-3 text-base font-medium text-[#f7f2e5]"
             >
               Log in
             </Link>
             <Link
               href="/signup"
-              className="inline-flex h-11 flex-1 items-center justify-center rounded-lg px-6 py-3 text-base font-medium text-[var(--muted)] transition hover:text-[var(--primary)] sm:h-auto sm:flex-none"
+              className="rounded-lg px-6 py-3 text-base font-medium text-[var(--muted)] transition hover:text-[var(--primary)]"
             >
               Sign up
             </Link>
@@ -267,7 +267,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={loading}
-              className="btn-primary inline-flex h-11 w-full items-center justify-center rounded-xl px-4 py-3 text-base font-medium transition disabled:cursor-not-allowed disabled:opacity-70"
+              className="btn-primary w-full rounded-xl px-4 py-3 text-base font-medium transition disabled:cursor-not-allowed disabled:opacity-70"
             >
               {loading ? "Logging in..." : "Log in"}
             </button>

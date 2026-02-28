@@ -7046,9 +7046,7 @@ export default function ChatPage() {
         <aside
           className={`absolute left-0 top-0 z-30 flex h-full flex-col border-r border-emerald-500/20 bg-[var(--chat-sidebar-bg)] backdrop-blur-xl transition-all duration-300 lg:relative lg:z-0 ${
             mobileSidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
-          } ${
-            sidebarExpanded ? "w-[84vw] max-w-80 lg:w-80" : "w-[84vw] max-w-80 lg:w-16"
-          } ${
+          } ${sidebarExpanded ? "w-80" : "w-16"} ${
             sidebarExpanded ? "opacity-100" : "opacity-95"
           }`}
         >
@@ -7078,7 +7076,7 @@ export default function ChatPage() {
               <button
                 type="button"
                 onClick={() => setIsSidebarCollapsed((value) => !value)}
-                className="hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-700/70 bg-slate-900/65 text-slate-400 transition hover:border-emerald-300/35 hover:text-emerald-100 lg:inline-flex"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/70 bg-slate-900/65 text-slate-400 transition hover:border-emerald-300/35 hover:text-emerald-100"
                 title={sidebarExpanded ? "Collapse sidebar" : "Expand sidebar"}
                 aria-label={sidebarExpanded ? "Collapse sidebar" : "Expand sidebar"}
               >
@@ -7490,7 +7488,7 @@ export default function ChatPage() {
               document.body
             )}
 
-          <div className="relative z-10 flex-1 overflow-y-auto overflow-x-hidden px-3 pb-36 pt-8 sm:px-8 sm:pb-56 sm:pt-14">
+          <div className="relative z-10 flex-1 overflow-y-auto px-4 pb-52 pt-10 sm:px-8 sm:pb-56 sm:pt-14">
             {messages.length === 0 && (
               <div className="pointer-events-none absolute inset-x-0 top-[18%] flex justify-center px-4">
                 <div className="text-center">
@@ -7552,7 +7550,7 @@ export default function ChatPage() {
                     style={{ animation: "chatMessageIn 200ms ease-out" }}
                   >
                     <div
-                      className={`max-w-[96%] rounded-[1.35rem] transition-[box-shadow,filter,transform] duration-200 hover:brightness-[1.02] sm:max-w-[86%] lg:max-w-[74%] ${
+                      className={`max-w-[94%] rounded-[1.35rem] transition-[box-shadow,filter,transform] duration-200 hover:brightness-[1.02] sm:max-w-[86%] lg:max-w-[74%] ${
                         message.role === "user"
                           ? "border border-emerald-300/35 bg-emerald-500/14 text-emerald-50 shadow-[0_10px_28px_rgba(16,185,129,0.22)] hover:shadow-[0_0_24px_rgba(16,185,129,0.24)]"
                           : "border border-slate-700/80 bg-slate-900/70 text-slate-100 shadow-[0_10px_24px_rgba(0,0,0,0.42)] hover:shadow-[0_0_24px_rgba(20,184,166,0.14)]"
@@ -7625,7 +7623,7 @@ export default function ChatPage() {
                           <>
                             {hasVisibleText && (
                               <p
-                                className={`max-w-[68ch] whitespace-pre-wrap break-words ${
+                                className={`max-w-[68ch] whitespace-pre-wrap ${
                                   message.role === "assistant"
                                     ? "text-[15px] leading-[1.78] text-slate-100"
                                     : "text-[14px] leading-[1.7] text-emerald-50"
@@ -7710,7 +7708,7 @@ export default function ChatPage() {
             </div>
           </div>
 
-          <div className="sticky inset-x-0 bottom-0 z-20 px-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-6 sm:px-8 sm:pb-8 sm:pt-10">
+          <div className="absolute inset-x-0 bottom-0 z-20 px-4 pb-6 pt-10 sm:px-8 sm:pb-8">
             <div className="mx-auto w-full max-w-[980px]">
               {error && (
                 <p className="mb-3 rounded-xl border border-red-400/35 bg-red-500/10 px-3 py-2 text-sm text-red-200">
