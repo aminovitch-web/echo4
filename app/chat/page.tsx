@@ -1811,6 +1811,25 @@ export default function ChatPage() {
   }, [accountDropdownAnchorRect, isAccountDropdownOpen]);
   const sidebarExpanded = !isSidebarCollapsed;
 
+  useEffect(() => {
+    if (typeof window === "undefined" || !mobileSidebarOpen) {
+      return;
+    }
+
+    const previousOverflow = document.body.style.overflow;
+    const syncOverflow = () => {
+      document.body.style.overflow = window.innerWidth < 1024 ? "hidden" : previousOverflow;
+    };
+
+    syncOverflow();
+    window.addEventListener("resize", syncOverflow);
+
+    return () => {
+      window.removeEventListener("resize", syncOverflow);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [mobileSidebarOpen]);
+
   const conversationsByProjectId = useMemo(() => {
     const map = new Map<string, Conversation[]>();
 
@@ -7046,7 +7065,7 @@ export default function ChatPage() {
         <aside
           className={`absolute left-0 top-0 z-30 flex h-full flex-col border-r border-emerald-500/20 bg-[var(--chat-sidebar-bg)] backdrop-blur-xl transition-all duration-300 lg:relative lg:z-0 ${
             mobileSidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
-          } ${sidebarExpanded ? "w-80" : "w-16"} ${
+          } ${sidebarExpanded ? "w-[min(20rem,calc(100vw-0.75rem))] lg:w-80" : "w-14 lg:w-16"} ${
             sidebarExpanded ? "opacity-100" : "opacity-95"
           }`}
         >
@@ -7073,15 +7092,26 @@ export default function ChatPage() {
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setIsSidebarCollapsed((value) => !value)}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/70 bg-slate-900/65 text-slate-400 transition hover:border-emerald-300/35 hover:text-emerald-100"
-                title={sidebarExpanded ? "Collapse sidebar" : "Expand sidebar"}
-                aria-label={sidebarExpanded ? "Collapse sidebar" : "Expand sidebar"}
-              >
-                <SidebarToggleIcon collapsed={!sidebarExpanded} />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMobileSidebarOpen(false)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/70 bg-slate-900/65 text-slate-300 transition hover:border-emerald-300/35 hover:text-emerald-100 lg:hidden"
+                  title="Close sidebar"
+                  aria-label="Close sidebar"
+                >
+                  X
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsSidebarCollapsed((value) => !value)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/70 bg-slate-900/65 text-slate-400 transition hover:border-emerald-300/35 hover:text-emerald-100"
+                  title={sidebarExpanded ? "Collapse sidebar" : "Expand sidebar"}
+                  aria-label={sidebarExpanded ? "Collapse sidebar" : "Expand sidebar"}
+                >
+                  <SidebarToggleIcon collapsed={!sidebarExpanded} />
+                </button>
+              </div>
             </div>
 
             <button
@@ -7488,7 +7518,7 @@ export default function ChatPage() {
               document.body
             )}
 
-          <div className="relative z-10 flex-1 overflow-y-auto px-4 pb-52 pt-10 sm:px-8 sm:pb-56 sm:pt-14">
+          <div className="relative z-10 flex-1 overflow-y-auto px-2 pb-36 pt-6 sm:px-4 sm:pb-44 sm:pt-10 md:px-8 md:pb-56 md:pt-14">
             {messages.length === 0 && (
               <div className="pointer-events-none absolute inset-x-0 top-[18%] flex justify-center px-4">
                 <div className="text-center">
@@ -7708,7 +7738,7 @@ export default function ChatPage() {
             </div>
           </div>
 
-          <div className="absolute inset-x-0 bottom-0 z-20 px-4 pb-6 pt-10 sm:px-8 sm:pb-8">
+          <div className="sticky inset-x-0 bottom-0 z-20 px-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pt-4 sm:px-4 sm:pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sm:pt-6 md:px-8 md:pb-8 md:pt-10 lg:absolute lg:inset-x-0 lg:bottom-0">
             <div className="mx-auto w-full max-w-[980px]">
               {error && (
                 <p className="mb-3 rounded-xl border border-red-400/35 bg-red-500/10 px-3 py-2 text-sm text-red-200">
@@ -7769,7 +7799,7 @@ export default function ChatPage() {
                 </div>
               )}
 
-              <div className="flex items-end gap-3">
+              <div className="flex items-end gap-2 sm:gap-3">
                 <form
                   onSubmit={handleSubmit}
                   className={`group relative flex-1 overflow-hidden rounded-[1.65rem] border border-emerald-300/30 bg-slate-950/80 p-2.5 shadow-[0_0_26px_rgba(16,185,129,0.13)] backdrop-blur-xl transition focus-within:border-emerald-300/60 focus-within:shadow-[0_0_32px_rgba(16,185,129,0.2)] ${
@@ -7815,7 +7845,7 @@ export default function ChatPage() {
                       )}
                     </div>
                   ) : (
-                    <div className="relative z-10 flex items-end gap-2">
+                    <div className="relative z-10 flex flex-wrap items-end gap-2 md:flex-nowrap">
                       <button
                         type="button"
                         onClick={handleOpenImagePicker}
@@ -7841,7 +7871,7 @@ export default function ChatPage() {
                         onPaste={handleComposerPaste}
                         onKeyDown={handleComposerKeyDown}
                         placeholder="Message Echo..."
-                        className="max-h-[180px] min-h-[44px] flex-1 resize-none bg-transparent px-2 py-2 text-[15px] leading-6 text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                        className="max-h-[180px] min-h-[44px] min-w-0 basis-full flex-1 resize-none bg-transparent px-2 py-2 text-[15px] leading-6 text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 md:basis-auto"
                       />
 
                       <button
@@ -7864,7 +7894,7 @@ export default function ChatPage() {
                             return isOpening;
                           });
                         }}
-                        className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/85 px-2 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="hidden h-11 shrink-0 items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/85 px-2 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60 min-[360px]:inline-flex"
                         title={
                           availableModelOptions.length <= 1
                             ? "Model fixed by your plan"
@@ -7887,7 +7917,7 @@ export default function ChatPage() {
                         }
                         aria-label="Start voice recording"
                         title="Start voice recording"
-                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60 min-[360px]:inline-flex"
                       >
                         <MicIcon />
                       </button>
@@ -7902,7 +7932,7 @@ export default function ChatPage() {
                             pendingImageAttachments.length === 0) ||
                           voiceInputState !== "idle"
                         }
-                        className="inline-flex h-11 items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-4 text-sm font-semibold text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.24)] transition hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+                        className="inline-flex h-11 min-w-[76px] items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-4 text-sm font-semibold text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.24)] transition hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         {loading ? "..." : "Send"}
                       </button>
@@ -7923,7 +7953,9 @@ export default function ChatPage() {
           setIsSidebarCollapsed(false);
           setMobileSidebarOpen(true);
         }}
-        className="fixed left-4 top-4 z-[10064] inline-flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-400/35 bg-slate-950/85 text-emerald-100 transition hover:border-emerald-300/60 lg:hidden"
+        className={`fixed left-3 top-3 z-[10064] inline-flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-400/35 bg-slate-950/85 text-emerald-100 transition hover:border-emerald-300/60 sm:left-4 sm:top-4 lg:hidden ${
+          mobileSidebarOpen ? "pointer-events-none opacity-0" : "opacity-100"
+        }`}
         title="Open sidebar"
         aria-label="Open sidebar"
       >

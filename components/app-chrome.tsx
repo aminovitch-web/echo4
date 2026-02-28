@@ -21,6 +21,7 @@ export default function AppChrome({ children }: AppChromeProps) {
   const pathname = usePathname();
   const isLandingRoute = pathname === "/";
   const [activeAnchor, setActiveAnchor] = useState<string>("why");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const isImmersiveRoute =
     pathname.startsWith("/chat") ||
     pathname.startsWith("/admin") ||
@@ -60,11 +61,24 @@ export default function AppChrome({ children }: AppChromeProps) {
     };
   }, [isLandingRoute]);
 
+  useEffect(() => {
+    if (!isLandingRoute || !mobileMenuOpen) {
+      return;
+    }
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [isLandingRoute, mobileMenuOpen]);
+
   return (
     <div className="min-h-screen text-[var(--foreground)]">
       {!isImmersiveRoute && (
         <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[color:var(--surface)]/95 backdrop-blur">
-          <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6">
+          <div className="relative mx-auto max-w-7xl px-4 py-3 sm:px-6">
             <div className="flex items-center justify-between gap-4">
               <Link href="/" className="group inline-flex items-center gap-3">
                 <span className="logo-mark inline-flex h-8 w-8 items-center justify-center rounded-lg text-xs font-bold transition group-hover:scale-105">
@@ -101,28 +115,89 @@ export default function AppChrome({ children }: AppChromeProps) {
                 </nav>
               )}
 
-              <AuthNav />
+              <div className="hidden md:block">
+                <AuthNav />
+              </div>
+
+              {isLandingRoute && (
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen((value) => !value)}
+                  aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+                  aria-expanded={mobileMenuOpen}
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--primary)] transition hover:border-[var(--accent-soft)] md:hidden"
+                >
+                  <span className="sr-only">Menu</span>
+                  <svg viewBox="0 0 20 20" aria-hidden="true" className="h-5 w-5" fill="none">
+                    {mobileMenuOpen ? (
+                      <path
+                        d="M5 5 15 15M15 5 5 15"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeWidth="1.8"
+                      />
+                    ) : (
+                      <>
+                        <path d="M4 6h12" stroke="currentColor" strokeLinecap="round" strokeWidth="1.8" />
+                        <path d="M4 10h12" stroke="currentColor" strokeLinecap="round" strokeWidth="1.8" />
+                        <path d="M4 14h12" stroke="currentColor" strokeLinecap="round" strokeWidth="1.8" />
+                      </>
+                    )}
+                  </svg>
+                </button>
+              )}
+
+              {!isLandingRoute && (
+                <div className="md:hidden">
+                  <AuthNav />
+                </div>
+              )}
             </div>
 
-            {isLandingRoute && (
-              <nav className="mt-3 flex items-center gap-2 overflow-x-auto pb-1 md:hidden">
-                {LANDING_ANCHORS.map((anchor) => {
-                  const isActive = activeAnchor === anchor.id;
-                  return (
-                    <a
-                      key={`mobile-${anchor.id}`}
-                      href={`#${anchor.id}`}
-                      className={`whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-                        isActive
-                          ? "border border-emerald-300/45 bg-emerald-400/10 text-[var(--primary)]"
-                          : "border border-transparent text-[var(--muted)]"
-                      }`}
+            {isLandingRoute && mobileMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40 bg-black/50 md:hidden"
+                  onClick={() => setMobileMenuOpen(false)}
+                />
+                <nav className="absolute inset-x-0 top-full z-50 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-4 shadow-[var(--shadow-soft)] md:hidden">
+                  <div className="space-y-1">
+                    {LANDING_ANCHORS.map((anchor) => {
+                      const isActive = activeAnchor === anchor.id;
+                      return (
+                        <a
+                          key={`mobile-${anchor.id}`}
+                          href={`#${anchor.id}`}
+                          onClick={() => setMobileMenuOpen(false)}
+                          className={`flex min-h-11 items-center rounded-xl px-3 text-sm font-semibold transition ${
+                            isActive
+                              ? "border border-emerald-300/45 bg-emerald-400/10 text-[var(--primary)]"
+                              : "text-[var(--muted)] hover:text-[var(--primary)]"
+                          }`}
+                        >
+                          {anchor.label}
+                        </a>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <Link
+                      href="/login"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="btn-secondary inline-flex h-11 items-center justify-center rounded-xl px-4 text-sm font-semibold"
                     >
-                      {anchor.label}
-                    </a>
-                  );
-                })}
-              </nav>
+                      Login
+                    </Link>
+                    <Link
+                      href="/signup"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="btn-primary inline-flex h-11 items-center justify-center rounded-xl px-4 text-sm font-semibold"
+                    >
+                      Sign up
+                    </Link>
+                  </div>
+                </nav>
+              </>
             )}
           </div>
         </header>
