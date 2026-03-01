@@ -1,4 +1,5 @@
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
+import { getAdminProductIntelligence } from "@/lib/server/admin-product-intelligence";
 
 const ACTIVE_STATUSES = new Set(["active", "trialing", "past_due"]);
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -46,7 +47,14 @@ const extractPlan = (relation: SubscriptionRow["subscription_plans"]) => {
   return relation;
 };
 
-export const getAdminDashboardAnalytics = async () => {
+export const getAdminDashboardAnalytics = async (input?: {
+  page?: number;
+  perPage?: number;
+}) => {
+  return getAdminProductIntelligence(input);
+};
+
+export const getLegacyAdminDashboardAnalytics = async () => {
   const adminClient = getSupabaseAdminClient();
   const now = Date.now();
   const last30Iso = getDaysAgoIso(30);

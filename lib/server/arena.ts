@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { recordAiRequestMetric } from "@/lib/server/admin-observability";
 
 export type ArenaAnswerMode = "mcq" | "text";
 export type ArenaVerdict = "correct" | "partial" | "wrong";
@@ -971,9 +972,25 @@ const generateTopicProfile = async (input: {
       ],
     });
 
+    void recordAiRequestMetric({
+      route: "api/arena/topic-generation",
+      model: "gpt-4o",
+      success: true,
+      inputChars: TOPIC_SYSTEM_PROMPT_TEMPLATE.length + userPrompt.length,
+      outputChars: completion.choices[0]?.message?.content?.length ?? 0,
+    });
+
     const parsed = parseJsonObject(completion.choices[0]?.message?.content ?? "");
     return sanitizeTopicProfile(parsed, input);
   } catch {
+    void recordAiRequestMetric({
+      route: "api/arena/topic-generation",
+      model: "gpt-4o",
+      success: false,
+      inputChars: TOPIC_SYSTEM_PROMPT_TEMPLATE.length + input.requestedTopic.length,
+      outputChars: 0,
+      errorType: "arena_topic_generation_failed",
+    });
     return sanitizeTopicProfile(null, input);
   }
 };
@@ -1166,6 +1183,14 @@ const generateQuestionBatch = async (input: {
         ],
       });
 
+      void recordAiRequestMetric({
+        route: "api/arena/question-generation",
+        model: "gpt-4o",
+        success: true,
+        inputChars: QUESTION_SYSTEM_PROMPT_TEMPLATE.length + userPrompt.length,
+        outputChars: completion.choices[0]?.message?.content?.length ?? 0,
+      });
+
       const parsed = parseJsonObject(completion.choices[0]?.message?.content ?? "");
       const rawQuestions = parseBatchPayload(parsed);
       for (let idx = 0; idx < rawQuestions.length; idx += 1) {
@@ -1193,6 +1218,17 @@ const generateQuestionBatch = async (input: {
         }
       }
     } catch {
+      void recordAiRequestMetric({
+        route: "api/arena/question-generation",
+        model: "gpt-4o",
+        success: false,
+        inputChars:
+          QUESTION_SYSTEM_PROMPT_TEMPLATE.length +
+          input.topicProfile.topic.length +
+          input.topicProfile.subtopic.length,
+        outputChars: 0,
+        errorType: "arena_question_generation_failed",
+      });
       // fallback below
     }
   }
@@ -1474,7 +1510,6 @@ export const evaluateArenaAnswer = (input: {
 }): ArenaEvaluationResult => {
   const answerValue = input.answer.trim();
   const normalizedAnswer = normalizeText(answerValue);
-  const normalizedCorrect = normalizeText(input.question.correct_answer);
   const accepted = normalizeAcceptedAnswers(input.question.correct_answer, input.question.accepted_answers)
     .map((value) => normalizeText(value))
     .filter((value) => value.length > 0);

@@ -15,6 +15,10 @@ import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
 import { getAdminSessionModeForUser } from "@/lib/server/admin";
 import { assertArenaAccess, isArenaAccessLimitError } from "@/lib/server/arena-access";
 import { enforceArenaRateLimit } from "@/lib/server/arena-rate-limit";
+import {
+  assertGameTypeActive,
+  isGameDisabledError,
+} from "@/lib/server/game-settings";
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
 
 export const runtime = "nodejs";
@@ -195,6 +199,7 @@ export async function POST(request: Request) {
     }
 
     const adminMode = await getAdminSessionModeForUser(request, user.id).catch(() => null);
+    await assertGameTypeActive("arena_solo");
     await assertArenaAccess(user.id, {
       adminUnlimited: adminMode === "unlimited",
     });
@@ -270,6 +275,17 @@ export async function POST(request: Request) {
       intro_lines: INTRO_LINES,
     });
   } catch (error) {
+    if (isGameDisabledError(error)) {
+      return NextResponse.json(
+        {
+          code: error.code,
+          error: "This game mode is currently disabled by admin settings.",
+          game_type: error.gameType,
+        },
+        { status: 403 }
+      );
+    }
+
     if (isArenaAccessLimitError(error)) {
       return NextResponse.json(
         {

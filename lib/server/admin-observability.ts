@@ -37,6 +37,36 @@ const estimateCostUsd = (model: string | null, inputTokens: number, outputTokens
   return Number((inputCost + outputCost).toFixed(6));
 };
 
+const isMissingRelationError = (error: unknown) => {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const maybe = error as {
+    code?: string;
+    message?: string;
+    details?: string | null;
+    hint?: string | null;
+  };
+  if (maybe.code === "42P01" || maybe.code === "PGRST205") {
+    return true;
+  }
+  const text = [maybe.message ?? "", maybe.details ?? "", maybe.hint ?? ""]
+    .join(" ")
+    .toLowerCase();
+  return (
+    (text.includes("relation") && text.includes("does not exist")) ||
+    (text.includes("could not find the table") && text.includes("schema cache"))
+  );
+};
+
+const inferContextType = (route: string) => {
+  const normalized = route.trim().toLowerCase();
+  if (normalized.includes("/arena")) {
+    return "arena" as const;
+  }
+  return "chat" as const;
+};
+
 export const recordAiRequestMetric = async (input: {
   userId?: string | null;
   route: string;
@@ -76,7 +106,39 @@ export const recordAiRequestMetric = async (input: {
     error_message: input.errorMessage ?? null,
   });
 
-  if (error) {
+  if (error && !isMissingRelationError(error)) {
+    throw error;
+  }
+
+  const { error: usageError } = await adminClient.from("ai_usage_logs").insert({
+    user_id: input.userId ?? null,
+    context_type: inferContextType(input.route),
+    route: input.route,
+    model: input.model ?? null,
+    tokens_used: estimatedTotalTokens,
+    cost_estimate: estimatedCostUsd,
+  });
+
+  if (usageError && !isMissingRelationError(usageError)) {
+    throw usageError;
+  }
+};
+
+export const recordApiLog = async (input: {
+  endpoint: string;
+  responseTimeMs: number;
+  statusCode: number;
+  metadata?: Record<string, unknown>;
+}) => {
+  const adminClient = getSupabaseAdminClient();
+  const { error } = await adminClient.from("api_logs").insert({
+    endpoint: input.endpoint,
+    response_time_ms: Math.max(0, Math.round(input.responseTimeMs)),
+    status_code: Math.max(100, Math.min(599, Math.round(input.statusCode))),
+    metadata: input.metadata ?? {},
+  });
+
+  if (error && !isMissingRelationError(error)) {
     throw error;
   }
 };

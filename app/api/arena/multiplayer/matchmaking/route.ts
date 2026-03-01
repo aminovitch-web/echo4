@@ -3,6 +3,10 @@ import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
 import { getAdminSessionModeForUser } from "@/lib/server/admin";
 import { assertArenaAccess, isArenaAccessLimitError } from "@/lib/server/arena-access";
 import { enforceArenaRateLimit } from "@/lib/server/arena-rate-limit";
+import {
+  assertGameTypeActive,
+  isGameDisabledError,
+} from "@/lib/server/game-settings";
 import { joinRandomMultiplayerRoom } from "@/lib/server/arena-multiplayer";
 
 export const runtime = "nodejs";
@@ -74,10 +78,6 @@ export async function POST(request: Request) {
     }
 
     const adminMode = await getAdminSessionModeForUser(request, user.id).catch(() => null);
-    await assertArenaAccess(user.id, {
-      adminUnlimited: adminMode === "unlimited",
-    });
-
     let body: MatchmakingBody;
     try {
       body = (await request.json()) as MatchmakingBody;
@@ -93,6 +93,12 @@ export async function POST(request: Request) {
     const modeRaw = typeof body.mode === "string" ? body.mode.trim().toLowerCase() : "";
     const mode = modeRaw === "fixed" || modeRaw === "random" || modeRaw === "mixed" ? modeRaw : "mixed";
     const gameMode = parseGameMode(body.game_mode);
+    await assertGameTypeActive(
+      gameMode === "flag" ? "arena_multiplayer_flag" : "arena_multiplayer_quiz"
+    );
+    await assertArenaAccess(user.id, {
+      adminUnlimited: adminMode === "unlimited",
+    });
 
     const topicInput =
       typeof body.topic === "string" ? body.topic.trim().slice(0, 120) : "";
@@ -143,6 +149,17 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ room });
   } catch (error) {
+    if (isGameDisabledError(error)) {
+      return NextResponse.json(
+        {
+          code: error.code,
+          error: "This game mode is currently disabled by admin settings.",
+          game_type: error.gameType,
+        },
+        { status: 403 }
+      );
+    }
+
     if (isArenaAccessLimitError(error)) {
       return NextResponse.json(
         {

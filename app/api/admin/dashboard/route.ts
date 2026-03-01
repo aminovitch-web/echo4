@@ -11,7 +11,13 @@ export async function GET(request: Request) {
       return guard.response;
     }
 
-    const data = await getAdminDashboardAnalytics();
+    const url = new URL(request.url);
+    const rawPage = Number.parseInt(url.searchParams.get("page") ?? "", 10);
+    const rawPerPage = Number.parseInt(url.searchParams.get("per_page") ?? "", 10);
+    const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+    const perPage = Number.isFinite(rawPerPage) && rawPerPage > 0 ? rawPerPage : 12;
+
+    const data = await getAdminDashboardAnalytics({ page, perPage });
     return NextResponse.json(data);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Failed to load admin dashboard.";
