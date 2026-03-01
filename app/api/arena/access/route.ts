@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
 import { getAdminSessionModeForUser } from "@/lib/server/admin";
 import { getArenaAccessStateWithOverride } from "@/lib/server/arena-access";
+import { enforceArenaRateLimit } from "@/lib/server/arena-rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,6 +30,18 @@ export async function GET(request: Request) {
     const { user } = await getAuthenticatedUserFromRequest(request);
     if (!user) {
       return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+    }
+
+    const rateLimitResponse = await enforceArenaRateLimit({
+      request,
+      userId: user.id,
+      scope: "arena.access.get",
+      userLimit: 60,
+      ipLimit: 180,
+      windowSeconds: 60,
+    });
+    if (rateLimitResponse) {
+      return rateLimitResponse;
     }
 
     const adminMode = await getAdminSessionModeForUser(request, user.id).catch(() => null);

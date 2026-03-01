@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { buildArenaResultBadge, getArenaDifficultyTier } from "@/lib/server/arena";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
+import { enforceArenaRateLimit } from "@/lib/server/arena-rate-limit";
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
 
 export const runtime = "nodejs";
@@ -68,6 +69,18 @@ export async function GET(request: Request) {
     const { user } = await getAuthenticatedUserFromRequest(request);
     if (!user) {
       return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+    }
+
+    const rateLimitResponse = await enforceArenaRateLimit({
+      request,
+      userId: user.id,
+      scope: "arena.history.list",
+      userLimit: 30,
+      ipLimit: 90,
+      windowSeconds: 60,
+    });
+    if (rateLimitResponse) {
+      return rateLimitResponse;
     }
 
     const url = new URL(request.url);

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerAppUrl } from "@/lib/app-url";
+import { enforceApiRateLimit } from "@/lib/server/api-rate-limit";
 import { getSupabaseAuthClient } from "@/lib/server/supabase";
 
 type PasswordResetBody = {
@@ -8,6 +9,17 @@ type PasswordResetBody = {
 };
 
 export async function POST(request: NextRequest) {
+  const rateLimitResponse = await enforceApiRateLimit({
+    request,
+    scope: "auth.password_reset",
+    windowSeconds: 60,
+    ipLimit: 6,
+    errorMessage: "Too many password reset attempts. Try again shortly.",
+  });
+  if (rateLimitResponse) {
+    return rateLimitResponse;
+  }
+
   let body: PasswordResetBody;
 
   try {

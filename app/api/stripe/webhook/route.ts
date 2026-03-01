@@ -5,6 +5,7 @@ import {
   sendCreditPackReceiptEmail,
   sendSubscriptionReceiptEmail,
 } from "@/lib/server/billing-email";
+import { enforceApiRateLimit } from "@/lib/server/api-rate-limit";
 import { safeLogSystemEvent } from "@/lib/server/admin-observability";
 import { getSupabaseAdminClient } from "@/lib/server/supabase";
 import { getStripeClient, getStripeWebhookSecret } from "@/lib/server/stripe";
@@ -809,6 +810,17 @@ const handleSubscriptionDeleted = async (subscription: Stripe.Subscription) => {
 
 export async function POST(request: Request) {
   try {
+    const rateLimitResponse = await enforceApiRateLimit({
+      request,
+      scope: "stripe.webhook",
+      windowSeconds: 60,
+      ipLimit: 240,
+      errorMessage: "Too many webhook requests. Try again shortly.",
+    });
+    if (rateLimitResponse) {
+      return rateLimitResponse;
+    }
+
     const stripeSignature = request.headers.get("stripe-signature");
     const webhookSecret = getStripeWebhookSecret();
 
