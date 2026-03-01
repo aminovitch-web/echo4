@@ -15,6 +15,17 @@ type AiSettingsResponse = {
     default_model?: string;
     updated_at?: string | null;
   };
+  defaults?: {
+    temperature?: number;
+    top_p?: number;
+    max_output_tokens?: number;
+    frequency_penalty?: number;
+    presence_penalty?: number;
+    system_prompt_engine?: string;
+    system_prompt_copilot?: string;
+    enabled_models?: string[];
+    default_model?: string;
+  };
   model_catalog?: string[];
   error?: string;
 };
@@ -48,6 +59,7 @@ export default function AdminAiControlPage() {
   const [systemPromptEngine, setSystemPromptEngine] = useState("");
   const [systemPromptCopilot, setSystemPromptCopilot] = useState("");
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const [defaults, setDefaults] = useState<NonNullable<AiSettingsResponse["defaults"]> | null>(null);
 
   const sortedCatalog = useMemo(() => {
     const set = new Set(modelCatalog);
@@ -69,11 +81,13 @@ export default function AdminAiControlPage() {
       }
 
       const settings = payload.settings ?? {};
+      const codeDefaults = payload.defaults ?? null;
       const catalog = Array.isArray(payload.model_catalog) ? payload.model_catalog : [];
       const nextEnabledModels = Array.isArray(settings.enabled_models)
         ? settings.enabled_models
         : [];
 
+      setDefaults(codeDefaults);
       setModelCatalog(catalog);
       setEnabledModels(nextEnabledModels.length > 0 ? nextEnabledModels : catalog.slice(0, 1));
       setDefaultModel(
@@ -95,6 +109,33 @@ export default function AdminAiControlPage() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const applyCodeDefaults = () => {
+    if (!defaults) {
+      setError("Code defaults unavailable.");
+      return;
+    }
+
+    const nextEnabledModels = Array.isArray(defaults.enabled_models)
+      ? defaults.enabled_models
+      : sortedCatalog;
+    const nextDefaultModel =
+      typeof defaults.default_model === "string" && defaults.default_model.length > 0
+        ? defaults.default_model
+        : nextEnabledModels[0] ?? "gpt-4o-mini";
+
+    setError("");
+    setStatusMessage("Code defaults loaded. Click Save AI Settings to apply.");
+    setEnabledModels(nextEnabledModels.length > 0 ? nextEnabledModels : sortedCatalog);
+    setDefaultModel(nextDefaultModel);
+    setTemperature(String(defaults.temperature ?? 1.1));
+    setTopP(String(defaults.top_p ?? 1.0));
+    setMaxOutputTokens(String(defaults.max_output_tokens ?? 4096));
+    setFrequencyPenalty(String(defaults.frequency_penalty ?? 0));
+    setPresencePenalty(String(defaults.presence_penalty ?? 0));
+    setSystemPromptEngine(defaults.system_prompt_engine ?? "");
+    setSystemPromptCopilot(defaults.system_prompt_copilot ?? "");
   };
 
   useEffect(() => {
@@ -381,6 +422,14 @@ export default function AdminAiControlPage() {
             {loading ? " | Loading..." : ""}
           </p>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={applyCodeDefaults}
+              disabled={loading || saving || !defaults}
+              className="rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-300/35 hover:text-emerald-100 disabled:opacity-60"
+            >
+              Load Code Defaults
+            </button>
             <button
               type="button"
               onClick={() => {

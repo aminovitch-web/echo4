@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   AI_MODEL_CATALOG,
+  DEFAULT_AI_RUNTIME_SETTINGS,
   getAiRuntimeSettings,
   upsertAiRuntimeSettings,
   type UpsertAiRuntimeSettingsInput,
@@ -74,6 +75,17 @@ export async function GET(request: Request) {
         enabled_models: settings.enabledModels,
         default_model: settings.defaultModel,
         updated_at: settings.updatedAt,
+      },
+      defaults: {
+        temperature: DEFAULT_AI_RUNTIME_SETTINGS.temperature,
+        top_p: DEFAULT_AI_RUNTIME_SETTINGS.topP,
+        max_output_tokens: DEFAULT_AI_RUNTIME_SETTINGS.maxOutputTokens,
+        frequency_penalty: DEFAULT_AI_RUNTIME_SETTINGS.frequencyPenalty,
+        presence_penalty: DEFAULT_AI_RUNTIME_SETTINGS.presencePenalty,
+        system_prompt_engine: DEFAULT_AI_RUNTIME_SETTINGS.systemPromptEngine,
+        system_prompt_copilot: DEFAULT_AI_RUNTIME_SETTINGS.systemPromptCopilot,
+        enabled_models: DEFAULT_AI_RUNTIME_SETTINGS.enabledModels,
+        default_model: DEFAULT_AI_RUNTIME_SETTINGS.defaultModel,
       },
       model_catalog: AI_MODEL_CATALOG,
     });
