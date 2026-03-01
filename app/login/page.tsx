@@ -132,7 +132,7 @@ export default function LoginPage() {
     router.replace("/chat");
   };
 
-  const handleOAuthLogin = async (provider: "google" | "azure" | "github") => {
+  const handleOAuthLogin = async (provider: "google" | "github") => {
     setLoading(true);
     setErrorMessage("");
 
@@ -284,13 +284,6 @@ export default function LoginPage() {
                 disabled={loading}
                 onClick={() => {
                   void handleOAuthLogin("google");
-                }}
-              />
-              <OAuthProviderButton
-                provider="azure"
-                disabled={loading}
-                onClick={() => {
-                  void handleOAuthLogin("azure");
                 }}
               />
               <OAuthProviderButton

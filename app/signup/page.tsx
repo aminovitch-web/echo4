@@ -107,7 +107,7 @@ export default function SignupPage() {
     setLoading(false);
   };
 
-  const handleOAuthSignup = async (provider: "google" | "azure" | "github") => {
+  const handleOAuthSignup = async (provider: "google" | "github") => {
     setLoading(true);
     setSuccessMessage("");
     setErrorMessage("");
@@ -245,13 +245,6 @@ export default function SignupPage() {
                 disabled={loading}
                 onClick={() => {
                   void handleOAuthSignup("google");
-                }}
-              />
-              <OAuthProviderButton
-                provider="azure"
-                disabled={loading}
-                onClick={() => {
-                  void handleOAuthSignup("azure");
                 }}
               />
               <OAuthProviderButton
