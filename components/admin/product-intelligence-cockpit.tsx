@@ -184,7 +184,11 @@ const WidgetCard = ({ label, value }: { label: string; value: string }) => (
   </div>
 );
 
-export default function ProductIntelligenceCockpit() {
+export default function ProductIntelligenceCockpit({
+  sectionLabel = "Games",
+}: {
+  sectionLabel?: string;
+}) {
   const [feedPage, setFeedPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [updatingGameType, setUpdatingGameType] = useState<GameType | null>(null);
@@ -281,9 +285,11 @@ export default function ProductIntelligenceCockpit() {
   return (
     <div className="space-y-5 pb-6">
       <header className="rounded-2xl border border-emerald-300/25 bg-slate-900/65 p-4 shadow-[0_0_36px_rgba(16,185,129,0.12)]">
-        <p className="text-[11px] uppercase tracking-[0.16em] text-emerald-100/85">Games</p>
+        <p className="text-[11px] uppercase tracking-[0.16em] text-emerald-100/85">
+          {sectionLabel}
+        </p>
         <h2 className="mt-2 text-2xl font-semibold text-slate-100">
-          Product Intelligence Cockpit
+          EkoArena Analytics and Administration
         </h2>
         <p className="mt-1 text-sm text-slate-400">
           Product health, retention, conversion, game quality, cost, and technical signals.
