@@ -20,6 +20,8 @@ const ADMIN_SECTIONS = [
   { href: "/admin/system-tools", label: "System Tools" },
 ];
 
+const ADMIN_GAME_SECTIONS = [{ href: "/admin/games", label: "Games" }];
+
 export default async function AdminLayout({
   children,
 }: {
@@ -58,6 +60,23 @@ export default async function AdminLayout({
                 {section.label}
               </Link>
             ))}
+
+            <div className="pt-2">
+              <p className="px-1 text-[11px] uppercase tracking-[0.14em] text-slate-500">
+                Games
+              </p>
+              <div className="mt-2 space-y-2">
+                {ADMIN_GAME_SECTIONS.map((section) => (
+                  <Link
+                    key={section.href}
+                    href={section.href}
+                    className="block rounded-xl border border-emerald-300/25 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-100 transition hover:border-emerald-300/45 hover:bg-emerald-500/15"
+                  >
+                    {section.label}
+                  </Link>
+                ))}
+              </div>
+            </div>
           </nav>
 
           <div className="pt-4">
