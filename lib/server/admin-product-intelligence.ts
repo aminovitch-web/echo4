@@ -30,6 +30,7 @@ type SubscriptionRow = {
 };
 
 type InvoiceRow = {
+  user_id: string | null;
   amount_paid_cents: number | null;
   created_at: string | null;
   status: string | null;
@@ -113,6 +114,13 @@ type ArenaStatRow = {
 
 type ProfileRow = {
   id: string | null;
+};
+
+type AuthUserLite = {
+  id: string;
+  email?: string | null;
+  user_metadata?: Record<string, unknown> | null;
+  raw_user_meta_data?: Record<string, unknown> | null;
 };
 
 type NormalizedMatch = {
@@ -215,6 +223,85 @@ const buildPercentiles = (values: number[]) => {
   ];
 };
 
+const parseCsvSet = (value: string | undefined) =>
+  new Set(
+    (value ?? "")
+      .split(",")
+      .map((item) => item.trim().toLowerCase())
+      .filter((item) => item.length > 0)
+  );
+
+const isTruthyFlag = (value: unknown) => {
+  if (value === true || value === 1) return true;
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    return normalized === "true" || normalized === "1" || normalized === "yes";
+  }
+  return false;
+};
+
+const isLikelyTestUser = (user: AuthUserLite) => {
+  const email = (user.email ?? "").toLowerCase();
+  const localPart = email.split("@")[0] ?? "";
+  const localPartPatterns = [
+    /^e2e[-_.+]/,
+    /[-_.+]e2e([-.+]|$)/,
+    /^test[-_.+]/,
+    /[-_.+]test([-.+]|$)/,
+    /^qa[-_.+]/,
+    /[-_.+]qa([-.+]|$)/,
+    /playwright/,
+    /cypress/,
+  ];
+  if (
+    localPartPatterns.some((pattern) => pattern.test(localPart))
+  ) {
+    return true;
+  }
+  if (email.endsWith("@example.com") || email.endsWith("@mailinator.com")) {
+    return true;
+  }
+
+  const metadata = user.user_metadata ?? user.raw_user_meta_data ?? {};
+  const flags = [
+    "e2e",
+    "is_e2e",
+    "isE2E",
+    "test",
+    "is_test",
+    "isTest",
+    "qa_seed",
+    "qaSeed",
+  ];
+  return flags.some((flag) => isTruthyFlag((metadata as Record<string, unknown>)[flag]));
+};
+
+const listAllAuthUsers = async (adminClient: ReturnType<typeof getSupabaseAdminClient>) => {
+  const users: AuthUserLite[] = [];
+  const perPage = 200;
+  let page = 1;
+  let total: number | null = null;
+
+  while (true) {
+    const { data, error } = await adminClient.auth.admin.listUsers({
+      page,
+      perPage,
+    });
+    if (error) {
+      throw error;
+    }
+    const batch = (data?.users as AuthUserLite[] | null) ?? [];
+    users.push(...batch);
+    total = typeof data?.total === "number" ? data.total : total;
+
+    if (batch.length < perPage) break;
+    if (typeof total === "number" && users.length >= total) break;
+    page += 1;
+  }
+
+  return users;
+};
+
 export const getAdminProductIntelligence = async (input?: { page?: number; perPage?: number }) => {
   const adminClient = getSupabaseAdminClient();
   const now = new Date();
@@ -255,7 +342,10 @@ export const getAdminProductIntelligence = async (input?: { page?: number; perPa
     adminClient
       .from("user_subscriptions")
       .select("user_id, plan_id, status, created_at, updated_at, stripe_customer_id, subscription_plans(id, display_name, price_cents)"),
-    adminClient.from("billing_invoices").select("amount_paid_cents, created_at, status").order("created_at", { ascending: true }),
+    adminClient
+      .from("billing_invoices")
+      .select("user_id, amount_paid_cents, created_at, status")
+      .order("created_at", { ascending: true }),
     adminClient
       .from("arena_sessions")
       .select("id, user_id, status, created_at, updated_at, score_user, score_echo, avg_time_ms, total_questions, match_type")
@@ -305,18 +395,45 @@ export const getAdminProductIntelligence = async (input?: { page?: number; perPa
   throwIfHardError(profileRes.error);
   throwIfHardError(feedRes.error);
 
-  const subscriptions = (subscriptionsRes.data as SubscriptionRow[] | null) ?? [];
-  const invoices = (invoicesRes.data as InvoiceRow[] | null) ?? [];
-  const sessions = (sessionsRes.data as ArenaSessionRow[] | null) ?? [];
-  const rooms = (roomsRes.data as ArenaRoomRow[] | null) ?? [];
-  const events = (eventsRes.data as MatchEventRow[] | null) ?? [];
-  const usageLogs = (usageRes.data as UsageLogRow[] | null) ?? [];
-  const aiMetrics = (aiMetricRes.data as AiMetricRow[] | null) ?? [];
+  const subscriptionsRaw = (subscriptionsRes.data as SubscriptionRow[] | null) ?? [];
+  const invoicesRaw = (invoicesRes.data as InvoiceRow[] | null) ?? [];
+  const sessionsRaw = (sessionsRes.data as ArenaSessionRow[] | null) ?? [];
+  const roomsRaw = (roomsRes.data as ArenaRoomRow[] | null) ?? [];
+  const eventsRaw = (eventsRes.data as MatchEventRow[] | null) ?? [];
+  const usageLogsRaw = (usageRes.data as UsageLogRow[] | null) ?? [];
+  const aiMetricsRaw = (aiMetricRes.data as AiMetricRow[] | null) ?? [];
   const apiLogs = (apiLogRes.data as ApiLogRow[] | null) ?? [];
   const answers = (answersRes.data as ArenaAnswerRow[] | null) ?? [];
-  const arenaStats = (arenaStatsRes.data as ArenaStatRow[] | null) ?? [];
-  const profiles = (profileRes.data as ProfileRow[] | null) ?? [];
-  const feedRows = (feedRes.data as ArenaRoomRow[] | null) ?? [];
+  const arenaStatsRaw = (arenaStatsRes.data as ArenaStatRow[] | null) ?? [];
+  const profilesRaw = (profileRes.data as ProfileRow[] | null) ?? [];
+  const feedRowsRaw = (feedRes.data as ArenaRoomRow[] | null) ?? [];
+
+  const authUsers = await listAllAuthUsers(adminClient);
+  const excludedUserIds = parseCsvSet(
+    process.env.ADMIN_ANALYTICS_EXCLUDED_USER_IDS ??
+      process.env.ANALYTICS_EXCLUDED_USER_IDS
+  );
+  for (const user of authUsers) {
+    if (excludedUserIds.has(user.id.toLowerCase()) || isLikelyTestUser(user)) {
+      excludedUserIds.add(user.id.toLowerCase());
+    }
+  }
+
+  const isExcludedUser = (userId: string | null | undefined) =>
+    typeof userId === "string" && excludedUserIds.has(userId.toLowerCase());
+  const hasExcludedPlayer = (row: ArenaRoomRow) =>
+    isExcludedUser(row.player_one_id) || isExcludedUser(row.player_two_id);
+
+  const subscriptions = subscriptionsRaw.filter((row) => !isExcludedUser(row.user_id));
+  const invoices = invoicesRaw.filter((row) => !isExcludedUser(row.user_id));
+  const sessions = sessionsRaw.filter((row) => !isExcludedUser(row.user_id));
+  const rooms = roomsRaw.filter((row) => !hasExcludedPlayer(row));
+  const events = eventsRaw.filter((row) => !isExcludedUser(row.user_id));
+  const usageLogs = usageLogsRaw.filter((row) => !isExcludedUser(row.user_id));
+  const aiMetrics = aiMetricsRaw.filter((row) => !isExcludedUser(row.user_id));
+  const arenaStats = arenaStatsRaw.filter((row) => !isExcludedUser(row.user_id));
+  const profiles = profilesRaw.filter((row) => !isExcludedUser(row.id));
+  const feedRows = feedRowsRaw.filter((row) => !hasExcludedPlayer(row));
 
   const normalizedMatches: NormalizedMatch[] = [];
   const finishedMatches: NormalizedMatch[] = [];
@@ -765,9 +882,12 @@ export const getAdminProductIntelligence = async (input?: { page?: number; perPa
     match_activity_feed: {
       page,
       per_page: perPage,
-      total: feedRes.count ?? 0,
-      total_pages: Math.max(1, Math.ceil((feedRes.count ?? 0) / perPage)),
+      total: rooms.length,
+      total_pages: Math.max(1, Math.ceil(rooms.length / perPage)),
       rows: feed,
+    },
+    data_quality: {
+      excluded_test_users: excludedUserIds.size,
     },
   };
 };

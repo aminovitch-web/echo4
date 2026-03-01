@@ -1,15 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useState } from "react";
-
-const LazySeriesLineChart = dynamic(
-  () =>
-    import("@/components/admin/product-intelligence-charts").then(
-      (mod) => mod.SeriesLineChart
-    ),
-  { ssr: false, loading: () => <div className="h-64 animate-pulse rounded-xl bg-slate-900/40" /> }
-);
+import { useCallback, useEffect, useState } from "react";
 const LazyRetentionLineChart = dynamic(
   () =>
     import("@/components/admin/product-intelligence-charts").then(
@@ -28,16 +20,6 @@ const LazyHistogramBarChart = dynamic(
 type GameType = "arena_solo" | "arena_multiplayer_quiz" | "arena_multiplayer_flag";
 
 type DashboardResponse = {
-  widgets?: {
-    mrr: number;
-    total_revenue: number;
-    active_subscribers: number;
-    new_subscriptions_30d: number;
-    cancellations_30d: number;
-    churn_rate_percent: number;
-  };
-  revenue_series?: Array<{ date: string; revenue: number }>;
-  subscription_growth_series?: Array<{ date: string; subscriptions: number }>;
   global_overview?: {
     total_games_today: number;
     total_games_week: number;
@@ -157,11 +139,12 @@ type DashboardResponse = {
       players: Array<{ role: string; user_id: string | null; pseudo: string | null }>;
     }>;
   };
+  data_quality?: {
+    excluded_test_users: number;
+  };
   error?: string;
 };
 
-const currency = (value: number | null | undefined) =>
-  `USD ${Number(value ?? 0).toFixed(2)}`;
 const usdPrecise = (value: number | null | undefined) =>
   `USD ${Number(value ?? 0).toFixed(6)}`;
 const pct = (value: number | null | undefined) => `${Number(value ?? 0).toFixed(2)}%`;
@@ -249,19 +232,6 @@ export default function ProductIntelligenceCockpit({
     }
   };
 
-  const widgets = useMemo(
-    () =>
-      data.widgets ?? {
-        mrr: 0,
-        total_revenue: 0,
-        active_subscribers: 0,
-        new_subscriptions_30d: 0,
-        cancellations_30d: 0,
-        churn_rate_percent: 0,
-      },
-    [data.widgets]
-  );
-
   const globalOverview = data.global_overview;
   const retention = data.retention_metrics;
   const economics = data.economics;
@@ -272,15 +242,7 @@ export default function ProductIntelligenceCockpit({
   const gameSettings = data.game_settings?.settings ?? [];
   const gameSettingsAudit = data.game_settings?.audit_history ?? [];
   const feed = data.match_activity_feed;
-
-  const revenueSeries = (data.revenue_series ?? []).map((item) => ({
-    date: item.date,
-    value: item.revenue,
-  }));
-  const growthSeries = (data.subscription_growth_series ?? []).map((item) => ({
-    date: item.date,
-    value: item.subscriptions,
-  }));
+  const excludedTestUsers = data.data_quality?.excluded_test_users ?? 0;
 
   return (
     <div className="space-y-5 pb-6">
@@ -292,7 +254,7 @@ export default function ProductIntelligenceCockpit({
           EkoArena Analytics and Administration
         </h2>
         <p className="mt-1 text-sm text-slate-400">
-          Product health, retention, conversion, game quality, cost, and technical signals.
+          EkoArena health, retention, matchmaking, quality, and technical signals.
         </p>
       </header>
 
@@ -302,14 +264,16 @@ export default function ProductIntelligenceCockpit({
         </div>
       ) : null}
 
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        <WidgetCard label="Current MRR" value={currency(widgets.mrr)} />
-        <WidgetCard label="Total Revenue" value={currency(widgets.total_revenue)} />
-        <WidgetCard label="Active Subscribers" value={String(widgets.active_subscribers)} />
-        <WidgetCard label="New Subs (30d)" value={String(widgets.new_subscriptions_30d)} />
-        <WidgetCard label="Cancellations (30d)" value={String(widgets.cancellations_30d)} />
-        <WidgetCard label="Churn Rate" value={`${widgets.churn_rate_percent.toFixed(2)}%`} />
-      </section>
+      {excludedTestUsers > 0 ? (
+        <section className="rounded-2xl border border-amber-300/25 bg-amber-500/10 p-4">
+          <p className="text-xs font-medium uppercase tracking-[0.12em] text-amber-100">
+            Data quality
+          </p>
+          <p className="mt-2 text-sm text-amber-50">
+            Test and E2E users excluded from metrics: {excludedTestUsers}
+          </p>
+        </section>
+      ) : null}
 
       {globalOverview ? (
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
@@ -343,22 +307,6 @@ export default function ProductIntelligenceCockpit({
           </div>
         </section>
       ) : null}
-
-      <section className="grid gap-4 xl:grid-cols-2">
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-          <p className="text-sm font-medium text-slate-100">Revenue over time</p>
-          <LazySeriesLineChart data={revenueSeries} valueLabel="Revenue" />
-        </div>
-
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-          <p className="text-sm font-medium text-slate-100">Subscription growth</p>
-          <LazySeriesLineChart
-            data={growthSeries}
-            valueLabel="Subscriptions"
-            color="#60a5fa"
-          />
-        </div>
-      </section>
 
       {retention ? (
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
