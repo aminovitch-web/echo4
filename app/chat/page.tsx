@@ -7054,7 +7054,7 @@ export default function ChatPage() {
         </div>
       )}
 
-      <section className="relative flex h-[100dvh] w-full overflow-hidden bg-[var(--chat-bg-soft)]">
+      <section className="relative flex h-[100dvh] w-full overflow-x-hidden overflow-y-hidden bg-[var(--chat-bg-soft)]">
         <div
           className={`fixed inset-0 z-20 bg-black/60 transition lg:hidden ${
             mobileSidebarOpen ? "opacity-100" : "pointer-events-none opacity-0"
@@ -7065,7 +7065,7 @@ export default function ChatPage() {
         <aside
           className={`absolute left-0 top-0 z-30 flex h-full flex-col border-r border-emerald-500/20 bg-[var(--chat-sidebar-bg)] backdrop-blur-xl transition-all duration-300 lg:relative lg:z-0 ${
             mobileSidebarOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
-          } ${sidebarExpanded ? "w-[min(20rem,calc(100vw-0.75rem))] lg:w-80" : "w-14 lg:w-16"} ${
+          } ${sidebarExpanded ? "w-[min(19rem,calc(100vw-0.5rem))] sm:w-[min(20rem,calc(100vw-0.75rem))] lg:w-80" : "w-14 lg:w-16"} ${
             sidebarExpanded ? "opacity-100" : "opacity-95"
           }`}
         >
@@ -7338,6 +7338,35 @@ export default function ChatPage() {
             ) : null}
 
             {sidebarExpanded ? (
+              <div className="mb-3 grid grid-cols-1 gap-2 lg:hidden">
+                <button
+                  type="button"
+                  onClick={openSettingsLightbox}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-emerald-300/40 hover:text-emerald-100"
+                >
+                  Settings
+                </button>
+                <button
+                  type="button"
+                  onClick={openBuyCreditsLightbox}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-3 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25"
+                >
+                  Buy AI Credits
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleSignOut();
+                  }}
+                  disabled={signingOut}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-red-300/40 bg-red-500/10 px-3 py-2 text-sm font-medium text-red-200 transition hover:bg-red-500/15 disabled:opacity-60"
+                >
+                  {signingOut ? "Signing out..." : "Sign out"}
+                </button>
+              </div>
+            ) : null}
+
+            {sidebarExpanded ? (
               <button
                 ref={accountDropdownButtonRef}
                 type="button"
@@ -7408,7 +7437,7 @@ export default function ChatPage() {
           <button
             type="button"
             onClick={() => setChatTheme((current) => (current === "dark" ? "light" : "dark"))}
-            className="fixed bottom-6 right-4 z-[10062] inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-200 shadow-[0_0_18px_rgba(16,185,129,0.16)] transition hover:border-emerald-300/40 hover:text-emerald-100 sm:bottom-8 sm:right-8"
+            className="fixed bottom-[calc(env(safe-area-inset-bottom)+5.25rem)] right-3 z-[10062] inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-200 shadow-[0_0_18px_rgba(16,185,129,0.16)] transition hover:border-emerald-300/40 hover:text-emerald-100 sm:bottom-8 sm:right-8"
             title={chatTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
             aria-label={chatTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
           >
@@ -7653,7 +7682,7 @@ export default function ChatPage() {
                           <>
                             {hasVisibleText && (
                               <p
-                                className={`max-w-[68ch] whitespace-pre-wrap ${
+                                className={`max-w-[68ch] whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
                                   message.role === "assistant"
                                     ? "text-[15px] leading-[1.78] text-slate-100"
                                     : "text-[14px] leading-[1.7] text-emerald-50"
@@ -7894,7 +7923,7 @@ export default function ChatPage() {
                             return isOpening;
                           });
                         }}
-                        className="hidden h-11 shrink-0 items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/85 px-2 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60 min-[360px]:inline-flex"
+                        className="inline-flex h-10 min-h-10 shrink-0 items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/85 px-2 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
                         title={
                           availableModelOptions.length <= 1
                             ? "Model fixed by your plan"
@@ -7917,7 +7946,7 @@ export default function ChatPage() {
                         }
                         aria-label="Start voice recording"
                         title="Start voice recording"
-                        className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60 min-[360px]:inline-flex"
+                        className="inline-flex h-10 min-h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         <MicIcon />
                       </button>

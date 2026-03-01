@@ -88,9 +88,9 @@ export default function ForgotPasswordPage() {
   };
 
   return (
-    <main className="app-shell flex min-h-screen items-center justify-center py-8 sm:py-10">
+    <main className="app-shell flex min-h-screen items-center justify-center px-4 py-8 sm:px-6 sm:py-10 md:px-8 lg:px-0">
       <section className="grid w-full max-w-7xl items-center gap-8 lg:grid-cols-2 lg:gap-12">
-        <article className="hero-panel relative flex min-h-[400px] flex-col justify-center overflow-hidden rounded-3xl p-10 lg:min-h-[440px] lg:p-16">
+        <article className="hero-panel relative hidden min-h-[400px] flex-col justify-center overflow-hidden rounded-3xl p-10 lg:flex lg:min-h-[440px] lg:p-16">
           <div className="absolute inset-x-10 top-10 h-px neon-line opacity-80" />
           <div className="absolute bottom-12 right-10 h-px w-1/2 neon-line opacity-70" />
           <div className="absolute -right-16 -top-16 h-48 w-48 rounded-full bg-[var(--highlight-soft)] blur-3xl" />
@@ -110,7 +110,7 @@ export default function ForgotPasswordPage() {
           </p>
         </article>
 
-        <section className="app-card flex min-h-[400px] flex-col justify-center rounded-3xl p-10 lg:min-h-[440px] lg:p-12">
+        <section className="app-card mx-auto flex w-full max-w-xl min-h-[400px] flex-col justify-center rounded-3xl p-5 sm:p-8 lg:min-h-[440px] lg:max-w-none lg:p-12">
           <div className="mb-7 flex items-center justify-between">
             <h2 className="text-2xl font-semibold text-[var(--primary)]">Forgot Password</h2>
             <p className="text-xs font-medium uppercase tracking-[0.16em] text-[var(--accent)]">
