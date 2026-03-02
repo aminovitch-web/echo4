@@ -7,7 +7,10 @@ import {
   assertGameTypeActive,
   isGameDisabledError,
 } from "@/lib/server/game-settings";
-import { joinRandomMultiplayerRoom } from "@/lib/server/arena-multiplayer";
+import {
+  getMatchmakingQueueSnapshot,
+  joinRandomMultiplayerRoom,
+} from "@/lib/server/arena-multiplayer";
 
 export const runtime = "nodejs";
 
@@ -57,6 +60,40 @@ const getErrorMessage = (error: unknown, fallback: string) => {
   }
   return fallback;
 };
+
+export async function GET(request: Request) {
+  try {
+    const { user } = await getAuthenticatedUserFromRequest(request);
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+    }
+
+    const rateLimitResponse = await enforceArenaRateLimit({
+      request,
+      userId: user.id,
+      scope: "arena.multiplayer.matchmaking.snapshot",
+      userLimit: 120,
+      ipLimit: 300,
+      windowSeconds: 60,
+    });
+    if (rateLimitResponse) {
+      return rateLimitResponse;
+    }
+
+    const url = new URL(request.url);
+    const gameMode = parseGameMode(url.searchParams.get("game_mode"));
+    const snapshot = await getMatchmakingQueueSnapshot({
+      gameMode,
+      flagAnswerMode: "mcq",
+    });
+    return NextResponse.json({ matchmaking: snapshot });
+  } catch (error) {
+    return NextResponse.json(
+      { error: getErrorMessage(error, "Failed to load matchmaking snapshot.") },
+      { status: 500 }
+    );
+  }
+}
 
 export async function POST(request: Request) {
   try {

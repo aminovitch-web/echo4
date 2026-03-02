@@ -137,6 +137,9 @@ type ArenaPresenceState = {
 type ArenaMatchmakingStats = {
   players_searching: number;
   estimated_wait_seconds: number;
+  search_window_seconds?: number;
+  search_expires_at?: string | null;
+  short_window?: boolean;
 };
 
 type ArenaRoundWinner = "player_one" | "player_two" | "draw";
@@ -291,7 +294,11 @@ export type ArenaMultiplayerClientRoom = {
   matchmaking: {
     players_searching: number;
     estimated_wait_seconds: number;
+    search_window_seconds: number;
+    search_expires_at: string | null;
+    short_window: boolean;
   };
+  lifecycle_event: string | null;
   presence: {
     you_online: boolean;
     opponent_online: boolean;
@@ -419,20 +426,18 @@ const REVEAL_MIN_DURATION_MS = 25_000;
 const MATCH_HEARTBEAT_MS = 5_000;
 const MATCH_PRESENCE_MAX_AGE_MS = 10_000;
 const MATCH_WAITING_EXPIRY_MS = 30_000;
+const MATCH_SHORT_WAIT_WINDOW_MS = 8_000;
+const MATCH_NORMAL_WAIT_WINDOW_MS = 30_000;
+const MATCH_QUEUE_ENTRY_TTL_MS = 20_000;
 const MATCH_DISCONNECT_GRACE_MS = MATCH_HEARTBEAT_MS * 3;
 const ABANDONED_ROOM_RETENTION_MS = 10 * 60 * 1000;
-const MATCHMAKING_CLEANUP_THROTTLE_MS = 15_000;
+const MATCHMAKING_CLEANUP_THROTTLE_MS = 5_000;
 const TOPIC_VOTE_WINDOW_MS = 12_000;
 const MATCH_ROOM_CAPACITY = 2;
-const MODE_ELO_DELTA = {
-  win: 25,
-  loss: -20,
-  draw: 5,
-} as const;
 
 let matchmakingCleanupInFlight: Promise<void> | null = null;
 let lastMatchmakingCleanupAtMs = 0;
-let playersSearchingCache: { value: number; expiresAtMs: number } | null = null;
+const playersSearchingCache: Record<string, { value: number; expiresAtMs: number }> = {};
 
 const clampInt = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, Math.round(value)));
@@ -506,12 +511,19 @@ const rankDivisionFromElo = (elo: number): {
   min: number;
   max: number;
 } => {
-  if (elo >= 2200) return { division: "legend", min: 2200, max: 2600 };
-  if (elo >= 1900) return { division: "diamond", min: 1900, max: 2200 };
-  if (elo >= 1600) return { division: "platinum", min: 1600, max: 1900 };
-  if (elo >= 1400) return { division: "gold", min: 1400, max: 1600 };
-  if (elo >= 1200) return { division: "silver", min: 1200, max: 1400 };
-  return { division: "bronze", min: 800, max: 1200 };
+  if (elo >= 1700) return { division: "diamond", min: 1700, max: 2100 };
+  if (elo >= 1500) return { division: "platinum", min: 1500, max: 1700 };
+  if (elo >= 1300) return { division: "gold", min: 1300, max: 1500 };
+  if (elo >= 1100) return { division: "silver", min: 1100, max: 1300 };
+  return { division: "bronze", min: 0, max: 1100 };
+};
+
+const rankIconForDivision = (division: ArenaPlayerProfile["division"]) => {
+  if (division === "diamond" || division === "legend") return "👑";
+  if (division === "platinum") return "💎";
+  if (division === "gold") return "🥇";
+  if (division === "silver") return "🥈";
+  return "🥉";
 };
 
 const computeDivisionProgress = (elo: number) => {
@@ -833,33 +845,134 @@ const pickWinningTopicOption = (voteState: ArenaTopicVoteState): ArenaTopicVoteO
   return picked ?? null;
 };
 
-const estimatePlayersSearching = async () => {
+const parseMatchmakingStats = (metadata: ArenaMetadata): ArenaMatchmakingStats => {
+  const parsed = parseObject<ArenaMatchmakingStats>(metadata.matchmaking);
+  const playersSearching = Number.isFinite(Number(parsed?.players_searching))
+    ? clampInt(Number(parsed?.players_searching), 0, 9999)
+    : 0;
+  const estimatedWaitSeconds = Number.isFinite(Number(parsed?.estimated_wait_seconds))
+    ? clampInt(Number(parsed?.estimated_wait_seconds), 1, 120)
+    : 8;
+  const searchWindowSeconds = Number.isFinite(Number(parsed?.search_window_seconds))
+    ? clampInt(Number(parsed?.search_window_seconds), 1, 120)
+    : Math.round(MATCH_NORMAL_WAIT_WINDOW_MS / 1000);
+  const searchExpiresAt =
+    typeof parsed?.search_expires_at === "string" ? safeIsoString(parsed.search_expires_at) : null;
+  const shortWindow = Boolean(parsed?.short_window);
+  return {
+    players_searching: playersSearching,
+    estimated_wait_seconds: estimatedWaitSeconds,
+    search_window_seconds: searchWindowSeconds,
+    search_expires_at: searchExpiresAt,
+    short_window: shortWindow,
+  };
+};
+
+export type ArenaLeaderboardPeriod = "today" | "7d" | "30d" | "all";
+
+export type ArenaLeaderboardEntry = {
+  position: number;
+  user_id: string;
+  pseudo: string;
+  mmr: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  win_rate: number;
+  rank_tier: "bronze" | "silver" | "gold" | "platinum" | "diamond" | "legend" | null;
+  rank_icon: string | null;
+  last_active: string | null;
+};
+
+export type ArenaLeaderboard = {
+  mode: ArenaMultiplayerGameMode;
+  period: ArenaLeaderboardPeriod;
+  active_ranked_players_7d: number;
+  visibility: "beta" | "public";
+  entries: ArenaLeaderboardEntry[];
+};
+
+export type ArenaMatchmakingSnapshot = {
+  game_mode: ArenaMultiplayerGameMode;
+  answer_input_mode: ArenaFlagAnswerInputMode;
+  players_searching: number;
+  estimated_wait_seconds: number;
+  search_window_seconds: number;
+  short_window: boolean;
+};
+
+const resolveSearchWindowMs = (stats: ArenaMatchmakingStats | null | undefined) => {
+  const fromStats = Number.isFinite(Number(stats?.search_window_seconds))
+    ? clampInt(Number(stats?.search_window_seconds), 1, 120) * 1000
+    : null;
+  if (fromStats && fromStats > 0) {
+    return fromStats;
+  }
+  return stats?.short_window ? MATCH_SHORT_WAIT_WINDOW_MS : MATCH_NORMAL_WAIT_WINDOW_MS;
+};
+
+const resolveSearchExpiryMs = (room: ArenaMultiplayerRoomRow, metadata: ArenaMetadata) => {
+  const stats = parseMatchmakingStats(metadata);
+  if (stats.search_expires_at) {
+    const parsed = Date.parse(stats.search_expires_at);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  const createdAtMs = Date.parse(room.created_at);
+  if (!Number.isFinite(createdAtMs)) {
+    return Date.now() + resolveSearchWindowMs(stats);
+  }
+  return createdAtMs + resolveSearchWindowMs(stats);
+};
+
+const isQueueEntryStale = (room: ArenaMultiplayerRoomRow) => {
+  const updatedAtMs = Date.parse(room.updated_at ?? room.created_at);
+  if (!Number.isFinite(updatedAtMs)) {
+    return true;
+  }
+  return Date.now() - updatedAtMs > MATCH_QUEUE_ENTRY_TTL_MS;
+};
+
+const estimatePlayersSearching = async (
+  gameMode: ArenaMultiplayerGameMode,
+  answerInputMode: ArenaFlagAnswerInputMode = "mcq"
+) => {
+  const cacheKey = `${gameMode}:${answerInputMode}`;
   const nowMs = Date.now();
-  if (playersSearchingCache && playersSearchingCache.expiresAtMs > nowMs) {
-    return playersSearchingCache.value;
+  const cached = playersSearchingCache[cacheKey];
+  if (cached && cached.expiresAtMs > nowMs) {
+    return cached.value;
   }
 
   const adminClient = getSupabaseAdminClient();
-  const sinceIso = new Date(Date.now() - MATCH_WAITING_EXPIRY_MS).toISOString();
+  const sinceIso = new Date(Date.now() - MATCH_QUEUE_ENTRY_TTL_MS).toISOString();
   const { data, error } = await adminClient
     .from("arena_multiplayer_rooms")
     .select("id, metadata")
     .eq("status", "waiting")
+    .eq("game_mode", gameMode)
     .is("player_two_id", null)
     .gte("created_at", sinceIso);
   if (error) {
-    return 1;
+    return 0;
   }
   let count = 0;
   for (const row of data ?? []) {
     const metadata = parseObject<ArenaMetadata>((row as { metadata?: unknown }).metadata) ?? {};
+    if (
+      gameMode === "flag" &&
+      parseFlagAnswerMode(metadata) !== answerInputMode
+    ) {
+      continue;
+    }
     const presence = parsePresence(metadata);
     if (isPresenceFresh(presence.player_one_seen_at)) {
       count += 1;
     }
   }
-  const resolved = Math.max(count, 1);
-  playersSearchingCache = {
+  const resolved = Math.max(0, count);
+  playersSearchingCache[cacheKey] = {
     value: resolved,
     expiresAtMs: nowMs + 2_000,
   };
@@ -952,13 +1065,14 @@ const mapRoomToClient = (room: ArenaMultiplayerRoomRow, userId: string): ArenaMu
   const topicDisplay = getTopicDisplay(room);
   const presence = parsePresence(metadata);
   const topicVote = gameMode === "quiz" ? parseTopicVote(metadata) : null;
-  const matchmakingStats = parseObject<ArenaMatchmakingStats>(metadata.matchmaking);
-  const playersSearching = Number.isFinite(Number(matchmakingStats?.players_searching))
-    ? clampInt(Number(matchmakingStats?.players_searching), 1, 9999)
-    : 1;
-  const estimatedWaitSeconds = Number.isFinite(Number(matchmakingStats?.estimated_wait_seconds))
-    ? clampInt(Number(matchmakingStats?.estimated_wait_seconds), 2, 120)
-    : Math.max(4, Math.min(40, playersSearching * 3));
+  const matchmakingStats = parseMatchmakingStats(metadata);
+  const playersSearching = matchmakingStats.players_searching;
+  const estimatedWaitSeconds = matchmakingStats.estimated_wait_seconds;
+  const searchWindowSeconds = Number.isFinite(Number(matchmakingStats.search_window_seconds))
+    ? clampInt(Number(matchmakingStats.search_window_seconds), 1, 120)
+    : Math.round(resolveSearchWindowMs(matchmakingStats) / 1000);
+  const searchExpiresAt = matchmakingStats.search_expires_at ?? null;
+  const shortWindow = Boolean(matchmakingStats.short_window);
 
   const youSeenAt = isPlayerOne ? presence.player_one_seen_at : presence.player_two_seen_at;
   const opponentSeenAt = isPlayerOne ? presence.player_two_seen_at : presence.player_one_seen_at;
@@ -1235,7 +1349,14 @@ const mapRoomToClient = (room: ArenaMultiplayerRoomRow, userId: string): ArenaMu
     matchmaking: {
       players_searching: playersSearching,
       estimated_wait_seconds: estimatedWaitSeconds,
+      search_window_seconds: searchWindowSeconds,
+      search_expires_at: searchExpiresAt,
+      short_window: shortWindow,
     },
+    lifecycle_event:
+      typeof metadata.lifecycle_event === "string" && metadata.lifecycle_event.trim().length > 0
+        ? metadata.lifecycle_event.trim()
+        : null,
     presence: {
       you_online: isPresenceFresh(youSeenAt),
       opponent_online: isPresenceFresh(opponentSeenAt),
@@ -1285,18 +1406,28 @@ const readRoomByIdForUser = async (roomId: string, userId: string) => {
 const upsertMatchmakingStats = async (room: ArenaMultiplayerRoomRow) => {
   const adminClient = getSupabaseAdminClient();
   const metadata = getMetadata(room);
-  const playersSearching = await estimatePlayersSearching();
-  const estimatedWaitSeconds = Math.max(
-    4,
-    Math.min(45, Math.round(4 + playersSearching * 1.8))
-  );
-  const currentStats = parseObject<ArenaMatchmakingStats>(metadata.matchmaking);
-  const currentPlayersSearching = Number.isFinite(Number(currentStats?.players_searching))
-    ? clampInt(Number(currentStats?.players_searching), 1, 9999)
+  const gameMode = asGameMode(room.game_mode);
+  const answerInputMode = gameMode === "flag" ? parseFlagAnswerMode(metadata) : "mcq";
+  const playersSearching = await estimatePlayersSearching(gameMode, answerInputMode);
+  const estimatedWaitSeconds =
+    playersSearching <= 0
+      ? Math.round(MATCH_SHORT_WAIT_WINDOW_MS / 1000)
+      : Math.max(4, Math.min(45, Math.round(4 + playersSearching * 1.8)));
+  const currentStats = parseMatchmakingStats(metadata);
+  const currentPlayersSearching = Number.isFinite(Number(currentStats.players_searching))
+    ? clampInt(Number(currentStats.players_searching), 0, 9999)
     : null;
-  const currentEstimatedWaitSeconds = Number.isFinite(Number(currentStats?.estimated_wait_seconds))
-    ? clampInt(Number(currentStats?.estimated_wait_seconds), 2, 120)
+  const currentEstimatedWaitSeconds = Number.isFinite(Number(currentStats.estimated_wait_seconds))
+    ? clampInt(Number(currentStats.estimated_wait_seconds), 1, 120)
     : null;
+  const windowSeconds = Number.isFinite(Number(currentStats.search_window_seconds))
+    ? clampInt(Number(currentStats.search_window_seconds), 1, 120)
+    : Math.round((currentStats.short_window ? MATCH_SHORT_WAIT_WINDOW_MS : MATCH_NORMAL_WAIT_WINDOW_MS) / 1000);
+  const defaultExpiryIso = new Date(
+    parseTimestampMs(room.created_at) + resolveSearchWindowMs(currentStats)
+  ).toISOString();
+  const searchExpiresAt = currentStats.search_expires_at ?? defaultExpiryIso;
+  const shortWindow = Boolean(currentStats.short_window);
   if (
     currentPlayersSearching === playersSearching &&
     currentEstimatedWaitSeconds === estimatedWaitSeconds
@@ -1312,6 +1443,9 @@ const upsertMatchmakingStats = async (room: ArenaMultiplayerRoomRow) => {
         matchmaking: {
           players_searching: playersSearching,
           estimated_wait_seconds: estimatedWaitSeconds,
+          search_window_seconds: windowSeconds,
+          search_expires_at: searchExpiresAt,
+          short_window: shortWindow,
         },
       },
     })
@@ -1409,10 +1543,13 @@ const cleanupWaitingAndMatchedRooms = async () => {
 
     const metadata = getMetadata(row);
     const presence = parsePresence(metadata);
-    const createdAtMs = Date.parse(row.created_at);
-    const isExpiredWaiting =
-      row.status === "waiting" &&
-      (Date.now() - (Number.isFinite(createdAtMs) ? createdAtMs : Date.now()) > MATCH_WAITING_EXPIRY_MS);
+    const searchExpiryMs = resolveSearchExpiryMs(row, metadata);
+    const isExpiredWaiting = row.status === "waiting" && Date.now() > searchExpiryMs;
+    const staleQueueEntry = row.status === "waiting" && isQueueEntryStale(row);
+    const queueExpiredReason =
+      parseMatchmakingStats(metadata).short_window && isExpiredWaiting
+        ? "no_players_available"
+        : "waiting_timeout";
     const oneFresh = isPresenceFresh(presence.player_one_seen_at);
     const twoFresh = row.player_two_id ? isPresenceFresh(presence.player_two_seen_at) : false;
     const oneAlive = isPresenceFresh(presence.player_one_seen_at, MATCH_DISCONNECT_GRACE_MS);
@@ -1426,11 +1563,15 @@ const cleanupWaitingAndMatchedRooms = async () => {
 
     if (
       isExpiredWaiting ||
+      staleQueueEntry ||
       (row.status === "waiting" && !oneFresh) ||
       (row.status === "matched" && (!oneFresh || !twoFresh)) ||
       activePresenceLost
     ) {
-      await abandonRoom(row, isExpiredWaiting ? "waiting_timeout" : "stale_presence");
+      await abandonRoom(
+        row,
+        isExpiredWaiting ? queueExpiredReason : staleQueueEntry ? "queue_entry_stale" : "stale_presence"
+      );
     }
   }
 };
@@ -2237,6 +2378,182 @@ const buildProfileFromModeStats = (input: {
   } satisfies ArenaPlayerProfile;
 };
 
+const periodStartIso = (period: ArenaLeaderboardPeriod) => {
+  const now = new Date();
+  if (period === "all") {
+    return null;
+  }
+  if (period === "today") {
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    return start.toISOString();
+  }
+  const days = period === "7d" ? 7 : 30;
+  return new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
+};
+
+export const getArenaLeaderboard = async (input?: {
+  mode?: ArenaMultiplayerGameMode;
+  period?: ArenaLeaderboardPeriod;
+}): Promise<ArenaLeaderboard> => {
+  const mode = asGameMode(input?.mode);
+  const period: ArenaLeaderboardPeriod =
+    input?.period === "today" || input?.period === "7d" || input?.period === "30d" || input?.period === "all"
+      ? input.period
+      : "7d";
+  const adminClient = getSupabaseAdminClient();
+
+  const activeSinceIso = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const { data: activeRows, error: activeError } = await adminClient
+    .from("arena_multiplayer_rooms")
+    .select("player_one_id, player_two_id")
+    .eq("status", "finished")
+    .eq("game_mode", mode)
+    .not("player_two_id", "is", null)
+    .gte("finished_at", activeSinceIso);
+  if (activeError) {
+    throw new Error(activeError.message);
+  }
+  const activePlayers = new Set<string>();
+  for (const row of activeRows ?? []) {
+    const one = (row as { player_one_id?: unknown }).player_one_id;
+    const two = (row as { player_two_id?: unknown }).player_two_id;
+    if (typeof one === "string" && one.length > 0) activePlayers.add(one);
+    if (typeof two === "string" && two.length > 0) activePlayers.add(two);
+  }
+  const activeRankedPlayers7d = activePlayers.size;
+  const visibility: ArenaLeaderboard["visibility"] = activeRankedPlayers7d < 20 ? "beta" : "public";
+
+  const { data: rankingRows, error: rankingError } = await adminClient
+    .from("arena_stats")
+    .select("user_id, pseudo, wins, losses, draws, elo_points, updated_at")
+    .eq("mode", mode)
+    .order("elo_points", { ascending: false })
+    .limit(200);
+  if (rankingError) {
+    throw new Error(rankingError.message);
+  }
+
+  const periodStats = new Map<string, { wins: number; losses: number; draws: number }>();
+  const periodSinceIso = periodStartIso(period);
+  if (periodSinceIso) {
+    const query = adminClient
+      .from("arena_multiplayer_rooms")
+      .select("player_one_id, player_two_id, score_player_one, score_player_two, finished_at")
+      .eq("status", "finished")
+      .eq("game_mode", mode)
+      .not("player_two_id", "is", null)
+      .gte("finished_at", periodSinceIso);
+    const { data: periodRows, error: periodError } = await query;
+    if (periodError) {
+      throw new Error(periodError.message);
+    }
+    for (const row of periodRows ?? []) {
+      const playerOneId = (row as { player_one_id?: unknown }).player_one_id;
+      const playerTwoId = (row as { player_two_id?: unknown }).player_two_id;
+      const scoreOne = Number((row as { score_player_one?: unknown }).score_player_one);
+      const scoreTwo = Number((row as { score_player_two?: unknown }).score_player_two);
+      if (
+        typeof playerOneId !== "string" ||
+        typeof playerTwoId !== "string" ||
+        !Number.isFinite(scoreOne) ||
+        !Number.isFinite(scoreTwo)
+      ) {
+        continue;
+      }
+      const one = periodStats.get(playerOneId) ?? { wins: 0, losses: 0, draws: 0 };
+      const two = periodStats.get(playerTwoId) ?? { wins: 0, losses: 0, draws: 0 };
+      if (scoreOne > scoreTwo) {
+        one.wins += 1;
+        two.losses += 1;
+      } else if (scoreTwo > scoreOne) {
+        two.wins += 1;
+        one.losses += 1;
+      } else {
+        one.draws += 1;
+        two.draws += 1;
+      }
+      periodStats.set(playerOneId, one);
+      periodStats.set(playerTwoId, two);
+    }
+  }
+
+  const fullEntries = ((rankingRows as Array<Record<string, unknown>> | null) ?? [])
+    .map((row) => {
+      const userId = typeof row.user_id === "string" ? row.user_id : "";
+      if (!userId) return null;
+      const mmr = Number.isFinite(Number(row.elo_points)) ? Math.max(0, Number(row.elo_points)) : 0;
+      const aggregate = periodSinceIso
+        ? periodStats.get(userId) ?? { wins: 0, losses: 0, draws: 0 }
+        : {
+            wins: Number.isFinite(Number(row.wins)) ? Math.max(0, Number(row.wins)) : 0,
+            losses: Number.isFinite(Number(row.losses)) ? Math.max(0, Number(row.losses)) : 0,
+            draws: Number.isFinite(Number(row.draws)) ? Math.max(0, Number(row.draws)) : 0,
+          };
+      const totalMatches = aggregate.wins + aggregate.losses + aggregate.draws;
+      if (periodSinceIso && totalMatches <= 0) {
+        return null;
+      }
+      const division = rankDivisionFromElo(mmr).division;
+      return {
+        user_id: userId,
+        pseudo:
+          typeof row.pseudo === "string" && row.pseudo.trim().length > 0
+            ? normalizePseudo(row.pseudo)
+            : "Player",
+        mmr,
+        wins: aggregate.wins,
+        losses: aggregate.losses,
+        draws: aggregate.draws,
+        win_rate: totalMatches > 0 ? Number(((aggregate.wins / totalMatches) * 100).toFixed(2)) : 0,
+        rank_tier: visibility === "beta" ? null : division,
+        rank_icon: visibility === "beta" ? null : rankIconForDivision(division),
+        last_active: typeof row.updated_at === "string" ? row.updated_at : null,
+      } satisfies Omit<ArenaLeaderboardEntry, "position">;
+    })
+    .filter((entry): entry is Omit<ArenaLeaderboardEntry, "position"> => Boolean(entry));
+
+  const visibleEntries = visibility === "beta" ? fullEntries.slice(0, 5) : fullEntries.slice(0, 100);
+  const entries: ArenaLeaderboardEntry[] = visibleEntries.map((entry, index) => ({
+    position: index + 1,
+    ...entry,
+  }));
+
+  return {
+    mode,
+    period,
+    active_ranked_players_7d: activeRankedPlayers7d,
+    visibility,
+    entries,
+  };
+};
+
+export const getMatchmakingQueueSnapshot = async (input?: {
+  gameMode?: ArenaMultiplayerGameMode;
+  flagAnswerMode?: ArenaFlagAnswerInputMode;
+}): Promise<ArenaMatchmakingSnapshot> => {
+  const gameMode = asGameMode(input?.gameMode);
+  const answerInputMode =
+    gameMode === "flag" ? asFlagAnswerInputMode(input?.flagAnswerMode) : "mcq";
+  const playersSearching = await estimatePlayersSearching(gameMode, answerInputMode);
+  const shortWindow = playersSearching <= 0;
+  const searchWindowSeconds = Math.round(
+    (shortWindow ? MATCH_SHORT_WAIT_WINDOW_MS : MATCH_NORMAL_WAIT_WINDOW_MS) / 1000
+  );
+  const estimatedWaitSeconds = shortWindow
+    ? Math.round(MATCH_SHORT_WAIT_WINDOW_MS / 1000)
+    : Math.max(4, Math.min(45, Math.round(4 + playersSearching * 1.8)));
+
+  return {
+    game_mode: gameMode,
+    answer_input_mode: answerInputMode,
+    players_searching: playersSearching,
+    estimated_wait_seconds: estimatedWaitSeconds,
+    search_window_seconds: searchWindowSeconds,
+    short_window: shortWindow,
+  };
+};
+
 const finalizeRoomAndProgression = async (room: ArenaMultiplayerRoomRow) => {
   if (!room.player_two_id) {
     return room;
@@ -2259,18 +2576,20 @@ const finalizeRoomAndProgression = async (room: ArenaMultiplayerRoomRow) => {
     getOrCreateArenaModeStat(room.player_two_id, room.player_two_pseudo ?? "Opponent", gameMode),
   ]);
 
-  const eloDeltaOne =
-    outcome === "player_one"
-      ? MODE_ELO_DELTA.win
-      : outcome === "draw"
-        ? MODE_ELO_DELTA.draw
-        : MODE_ELO_DELTA.loss;
-  const eloDeltaTwo =
-    outcome === "player_two"
-      ? MODE_ELO_DELTA.win
-      : outcome === "draw"
-        ? MODE_ELO_DELTA.draw
-        : MODE_ELO_DELTA.loss;
+  const outcomeScoreOne: 0 | 0.5 | 1 =
+    outcome === "player_one" ? 1 : outcome === "draw" ? 0.5 : 0;
+  const outcomeScoreTwo: 0 | 0.5 | 1 =
+    outcome === "player_two" ? 1 : outcome === "draw" ? 0.5 : 0;
+  const eloDeltaOne = clampInt(
+    calculateEloDelta(modeOne.elo_points, modeTwo.elo_points, outcomeScoreOne, 32),
+    -35,
+    35
+  );
+  const eloDeltaTwo = clampInt(
+    calculateEloDelta(modeTwo.elo_points, modeOne.elo_points, outcomeScoreTwo, 32),
+    -35,
+    35
+  );
 
   const nextOne = {
     pseudo: normalizePseudo(room.player_one_pseudo),
@@ -2526,10 +2845,16 @@ const stabilizeRoomState = async (
   if (nextRoom.status === "waiting") {
     const metadata = getMetadata(nextRoom);
     const presence = parsePresence(metadata);
-    const createdAtMs = parseTimestampMs(nextRoom.created_at);
-    const waitingTimedOut = Date.now() - createdAtMs > MATCH_WAITING_EXPIRY_MS;
-    if (waitingTimedOut || !isPresenceFresh(presence.player_one_seen_at)) {
-      nextRoom = await abandonRoom(nextRoom, waitingTimedOut ? "waiting_timeout" : "stale_presence");
+    const waitingTimedOut = Date.now() > resolveSearchExpiryMs(nextRoom, metadata);
+    const staleQueueEntry = isQueueEntryStale(nextRoom);
+    const matchmaking = parseMatchmakingStats(metadata);
+    const timeoutReason =
+      matchmaking.short_window && waitingTimedOut ? "no_players_available" : "waiting_timeout";
+    if (waitingTimedOut || staleQueueEntry || !isPresenceFresh(presence.player_one_seen_at)) {
+      nextRoom = await abandonRoom(
+        nextRoom,
+        waitingTimedOut ? timeoutReason : staleQueueEntry ? "queue_entry_stale" : "stale_presence"
+      );
       return nextRoom;
     }
   }
@@ -2755,8 +3080,7 @@ export const joinRandomMultiplayerRoom = async (input: JoinRandomInput) => {
     const metadata = getMetadata(room);
     const presence = parsePresence(metadata);
     const roomAnswerMode = parseFlagAnswerMode(metadata);
-    const createdAtMs = parseTimestampMs(room.created_at);
-    const stillFreshWaiting = Date.now() - createdAtMs <= MATCH_WAITING_EXPIRY_MS;
+    const stillFreshWaiting = Date.now() <= resolveSearchExpiryMs(room, metadata) && !isQueueEntryStale(room);
     return (
       stillFreshWaiting &&
       isPresenceFresh(presence.player_one_seen_at) &&
@@ -2784,6 +3108,12 @@ export const joinRandomMultiplayerRoom = async (input: JoinRandomInput) => {
         ...metadata,
         room_capacity: MATCH_ROOM_CAPACITY,
         answer_input_mode: gameMode === "flag" ? parseFlagAnswerMode(metadata) : "mcq",
+        matchmaking: {
+          ...parseMatchmakingStats(metadata),
+          short_window: false,
+          search_expires_at: null,
+          search_window_seconds: Math.round(MATCH_NORMAL_WAIT_WINDOW_MS / 1000),
+        },
         presence: {
           ...presence,
           heartbeat_every_ms: MATCH_HEARTBEAT_MS,
@@ -2826,6 +3156,13 @@ export const joinRandomMultiplayerRoom = async (input: JoinRandomInput) => {
       : cleanTopic.length > 0
         ? cleanTopic
         : "Random Challenge";
+  const queueCountForMode = await estimatePlayersSearching(gameMode, requestedFlagMode);
+  const shortWindow = queueCountForMode <= 0;
+  const searchWindowMs = shortWindow ? MATCH_SHORT_WAIT_WINDOW_MS : MATCH_NORMAL_WAIT_WINDOW_MS;
+  const searchExpiresAt = new Date(Date.now() + searchWindowMs).toISOString();
+  const estimatedWaitSeconds = shortWindow
+    ? Math.round(MATCH_SHORT_WAIT_WINDOW_MS / 1000)
+    : Math.max(4, Math.min(45, Math.round(4 + queueCountForMode * 1.8)));
   const topicVote = gameMode === "quiz" ? createTopicVoteState(difficulty) : undefined;
   const { data: created, error: createError } = await adminClient
     .from("arena_multiplayer_rooms")
@@ -2841,6 +3178,13 @@ export const joinRandomMultiplayerRoom = async (input: JoinRandomInput) => {
       metadata: {
         room_capacity: MATCH_ROOM_CAPACITY,
         answer_input_mode: requestedFlagMode,
+        matchmaking: {
+          players_searching: queueCountForMode,
+          estimated_wait_seconds: estimatedWaitSeconds,
+          search_window_seconds: Math.round(searchWindowMs / 1000),
+          search_expires_at: searchExpiresAt,
+          short_window: shortWindow,
+        } satisfies ArenaMatchmakingStats,
         presence: {
           player_one_seen_at: nowIso,
           player_two_seen_at: null,

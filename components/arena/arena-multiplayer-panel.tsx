@@ -16,7 +16,11 @@ type Phase =
   | "topic_intro"
   | "duel"
   | "revealing"
-  | "finished";
+  | "finished"
+  | "offline_setup"
+  | "offline_duel"
+  | "offline_revealing"
+  | "offline_finished";
 
 type Player = { user_id: string; pseudo: string; score: number; streak: number; answered: boolean };
 type RevealPlayer = { answer: string; verdict: Verdict; points: number; response_time_ms: number; timed_out: boolean };
@@ -92,7 +96,11 @@ type Room = {
   matchmaking: {
     players_searching: number;
     estimated_wait_seconds: number;
+    search_window_seconds?: number;
+    search_expires_at?: string | null;
+    short_window?: boolean;
   };
+  lifecycle_event?: string | null;
   presence: {
     you_online: boolean;
     opponent_online: boolean;
@@ -126,6 +134,47 @@ type Room = {
     correct_answers_you: number;
     correct_answers_opponent: number;
   } | null;
+};
+
+type LeaderboardPeriod = "today" | "7d" | "30d" | "all";
+type LeaderboardEntry = {
+  position: number;
+  user_id: string;
+  pseudo: string;
+  mmr: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  win_rate: number;
+  rank_tier: "bronze" | "silver" | "gold" | "platinum" | "diamond" | "legend" | null;
+  rank_icon: string | null;
+  last_active: string | null;
+};
+type LeaderboardPayload = {
+  mode: "quiz" | "flag";
+  period: LeaderboardPeriod;
+  active_ranked_players_7d: number;
+  visibility: "beta" | "public";
+  entries: LeaderboardEntry[];
+};
+
+type OfflineDifficulty = "easy" | "normal" | "hard" | "expert";
+type OfflineRegion = "world" | "europe" | "americas" | "asia" | "africa";
+type OfflineQuestion = {
+  question: string;
+  options: string[];
+  correct_answer: string;
+  explanation: string;
+  flag_emoji?: string;
+  region?: OfflineRegion;
+};
+type OfflineRoundResult = {
+  you_answer: string;
+  bot_answer: string;
+  correct_answer: string;
+  you_correct: boolean;
+  bot_correct: boolean;
+  banner: string;
 };
 type Profile = {
   mode?: "quiz" | "flag";
@@ -186,6 +235,104 @@ type Props = {
 
 const SEARCH_LINES = ["Scanning battlefield...", "Looking for opponent...", "Calibrating difficulty..."];
 const FLAG_SEARCH_LINES = ["Scanning global flags...", "Looking for opponent...", "Loading country pool..."];
+const OFFLINE_DIFFICULTY_SUCCESS: Record<OfflineDifficulty, number> = {
+  easy: 0.4,
+  normal: 0.6,
+  hard: 0.75,
+  expert: 0.9,
+};
+const OFFLINE_QUESTION_COUNTS = [5, 10, 15, 20] as const;
+const OFFLINE_TIMER_OPTIONS = [5, 8, 12, 20] as const;
+const OFFLINE_REGION_OPTIONS: Array<{ value: OfflineRegion; label: string }> = [
+  { value: "world", label: "World" },
+  { value: "europe", label: "Europe" },
+  { value: "americas", label: "Americas" },
+  { value: "asia", label: "Asia" },
+  { value: "africa", label: "Africa" },
+];
+
+const FLAG_COUNTRIES: Array<{
+  country: string;
+  flag: string;
+  region: OfflineRegion;
+}> = [
+  { country: "France", flag: "🇫🇷", region: "europe" },
+  { country: "Germany", flag: "🇩🇪", region: "europe" },
+  { country: "Italy", flag: "🇮🇹", region: "europe" },
+  { country: "Spain", flag: "🇪🇸", region: "europe" },
+  { country: "Norway", flag: "🇳🇴", region: "europe" },
+  { country: "Romania", flag: "🇷🇴", region: "europe" },
+  { country: "United States", flag: "🇺🇸", region: "americas" },
+  { country: "Brazil", flag: "🇧🇷", region: "americas" },
+  { country: "Canada", flag: "🇨🇦", region: "americas" },
+  { country: "Chile", flag: "🇨🇱", region: "americas" },
+  { country: "Mexico", flag: "🇲🇽", region: "americas" },
+  { country: "Japan", flag: "🇯🇵", region: "asia" },
+  { country: "Thailand", flag: "🇹🇭", region: "asia" },
+  { country: "India", flag: "🇮🇳", region: "asia" },
+  { country: "South Korea", flag: "🇰🇷", region: "asia" },
+  { country: "Indonesia", flag: "🇮🇩", region: "asia" },
+  { country: "Nigeria", flag: "🇳🇬", region: "africa" },
+  { country: "Morocco", flag: "🇲🇦", region: "africa" },
+  { country: "Egypt", flag: "🇪🇬", region: "africa" },
+  { country: "Kenya", flag: "🇰🇪", region: "africa" },
+  { country: "South Africa", flag: "🇿🇦", region: "africa" },
+  { country: "Australia", flag: "🇦🇺", region: "world" },
+  { country: "New Zealand", flag: "🇳🇿", region: "world" },
+  { country: "Papua New Guinea", flag: "🇵🇬", region: "world" },
+];
+
+const QUIZ_PRACTICE_BANK: OfflineQuestion[] = [
+  {
+    question: "Which protocol secures modern HTTPS traffic?",
+    options: ["FTP", "SMTP", "TLS", "DHCP"],
+    correct_answer: "TLS",
+    explanation: "TLS is the cryptographic layer used by HTTPS.",
+  },
+  {
+    question: "In databases, what does ACID mainly guarantee?",
+    options: ["Fast indexing", "Reliable transactions", "Unlimited scaling", "Schema-less writes"],
+    correct_answer: "Reliable transactions",
+    explanation: "ACID properties ensure transaction reliability and consistency.",
+  },
+  {
+    question: "What is the time complexity of binary search on sorted data?",
+    options: ["O(n)", "O(log n)", "O(n log n)", "O(1)"],
+    correct_answer: "O(log n)",
+    explanation: "Binary search divides the search interval in half at every step.",
+  },
+  {
+    question: "Which HTTP status code means Unauthorized?",
+    options: ["200", "301", "401", "500"],
+    correct_answer: "401",
+    explanation: "401 indicates authentication is required or invalid.",
+  },
+  {
+    question: "What does GPU acceleration mainly improve for UI animations?",
+    options: ["Network latency", "Paint and transform performance", "Database throughput", "DNS lookup speed"],
+    correct_answer: "Paint and transform performance",
+    explanation: "GPU-friendly properties like transform and opacity render more smoothly.",
+  },
+  {
+    question: "Which data structure is FIFO?",
+    options: ["Stack", "Queue", "Tree", "Heap"],
+    correct_answer: "Queue",
+    explanation: "Queue means First In, First Out.",
+  },
+  {
+    question: "What is the main purpose of a webhook?",
+    options: ["Store sessions", "Push event notifications", "Compress images", "Render templates"],
+    correct_answer: "Push event notifications",
+    explanation: "Webhooks allow a service to push event updates to another system.",
+  },
+  {
+    question: "Which SQL clause is used to aggregate rows by category?",
+    options: ["ORDER BY", "LIMIT", "GROUP BY", "HAVING ONLY"],
+    correct_answer: "GROUP BY",
+    explanation: "GROUP BY collects rows into aggregated groups.",
+  },
+];
+
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 const normalizePseudo = (value: string) => value.trim().replace(/\s+/g, " ").slice(0, 24);
 
@@ -231,7 +378,8 @@ const verdictClass = (verdict: Verdict) => {
   return "border-red-300/45 bg-red-500/20 text-red-100";
 };
 const verdictLabel = (verdict: Verdict) => (verdict === "correct" ? "Correct" : verdict === "partial" ? "Partial" : "Wrong");
-const verdictMarker = (verdict: Verdict) => (verdict === "correct" ? "?" : verdict === "wrong" ? "?" : "•");
+const verdictMarker = (verdict: Verdict) =>
+  verdict === "correct" ? "✓" : verdict === "wrong" ? "✗" : "•";
 const resultBadge = (winner: "you" | "opponent" | "draw" | null) =>
   winner === "you"
     ? { label: "Victory", className: "border-emerald-300/45 bg-emerald-500/20 text-emerald-100" }
@@ -258,6 +406,74 @@ const divisionLabel = (value: Profile["division"]) =>
             ? "Diamond"
             : "Legend";
 
+const divisionIcon = (value: Profile["division"]) =>
+  value === "bronze"
+    ? "🥉"
+    : value === "silver"
+      ? "🥈"
+      : value === "gold"
+        ? "🥇"
+        : value === "platinum"
+          ? "💎"
+          : value === "diamond"
+            ? "👑"
+            : "🏆";
+
+const pickRandomWithoutReplacement = <T,>(items: T[], count: number): T[] => {
+  const pool = [...items];
+  const out: T[] = [];
+  while (pool.length > 0 && out.length < count) {
+    const idx = Math.floor(Math.random() * pool.length);
+    const [picked] = pool.splice(idx, 1);
+    if (picked) {
+      out.push(picked);
+    }
+  }
+  return out;
+};
+
+const buildFlagPracticeQuestions = (
+  totalQuestions: number,
+  region: OfflineRegion
+): OfflineQuestion[] => {
+  const source =
+    region === "world"
+      ? FLAG_COUNTRIES
+      : FLAG_COUNTRIES.filter((entry) => entry.region === region || entry.region === "world");
+  const uniquePool = source.length >= totalQuestions ? source : FLAG_COUNTRIES;
+  const selected = pickRandomWithoutReplacement(uniquePool, totalQuestions);
+  return selected.map((entry) => {
+    const distractors = pickRandomWithoutReplacement(
+      FLAG_COUNTRIES.filter((candidate) => candidate.country !== entry.country),
+      3
+    ).map((item) => item.country);
+    const options = pickRandomWithoutReplacement(
+      [entry.country, ...distractors],
+      Math.min(4, 1 + distractors.length)
+    );
+    return {
+      question: "Flag Duel: Which country matches this flag?",
+      options,
+      correct_answer: entry.country,
+      explanation: `${entry.flag} is the flag of ${entry.country}.`,
+      flag_emoji: entry.flag,
+      region: entry.region,
+    };
+  });
+};
+
+const buildQuizPracticeQuestions = (totalQuestions: number): OfflineQuestion[] => {
+  const selected = pickRandomWithoutReplacement(QUIZ_PRACTICE_BANK, totalQuestions);
+  if (selected.length >= totalQuestions) {
+    return selected;
+  }
+  const fallback = [...selected];
+  while (fallback.length < totalQuestions) {
+    fallback.push(QUIZ_PRACTICE_BANK[fallback.length % QUIZ_PRACTICE_BANK.length]);
+  }
+  return fallback;
+};
+
 export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Props) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(true);
@@ -272,6 +488,28 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState("");
   const [searchLine, setSearchLine] = useState(0);
+  const [searchSecondsLeft, setSearchSecondsLeft] = useState<number | null>(null);
+  const [queueSnapshot, setQueueSnapshot] = useState<{
+    players_searching: number;
+    estimated_wait_seconds: number;
+    search_window_seconds?: number;
+  } | null>(null);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardPayload | null>(null);
+  const [leaderboardPeriod, setLeaderboardPeriod] = useState<LeaderboardPeriod>("7d");
+  const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
+  const [showOfflineFallback, setShowOfflineFallback] = useState(false);
+  const [offlineDifficulty, setOfflineDifficulty] = useState<OfflineDifficulty>("normal");
+  const [offlineTimerSeconds, setOfflineTimerSeconds] = useState<number>(8);
+  const [offlineTotalQuestions, setOfflineTotalQuestions] = useState<number>(10);
+  const [offlineRegion, setOfflineRegion] = useState<OfflineRegion>("world");
+  const [offlineQuestions, setOfflineQuestions] = useState<OfflineQuestion[]>([]);
+  const [offlineRoundIndex, setOfflineRoundIndex] = useState(0);
+  const [offlineSecondsLeft, setOfflineSecondsLeft] = useState(0);
+  const [offlineYouScore, setOfflineYouScore] = useState(0);
+  const [offlineBotScore, setOfflineBotScore] = useState(0);
+  const [offlineSelectedChoice, setOfflineSelectedChoice] = useState("");
+  const [offlineRoundResult, setOfflineRoundResult] = useState<OfflineRoundResult | null>(null);
+  const [offlineLocked, setOfflineLocked] = useState(false);
   const [countdown, setCountdown] = useState(3);
   const [selectedChoice, setSelectedChoice] = useState("");
   const [textAnswer, setTextAnswer] = useState("");
@@ -312,6 +550,7 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
   const tickingRef = useRef(false);
   const submittingRef = useRef(false);
   const advancingRef = useRef(false);
+  const offlineTimeoutRef = useRef<number | null>(null);
 
   const authedFetch = useCallback(async (url: string, init?: RequestInit) => {
     const { data, error: sessionError } = await supabase.auth.getSession();
@@ -514,6 +753,131 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
     }
   }, [authedFetch, pseudoInput, selectedGameMode]);
 
+  const loadQueueSnapshot = useCallback(async () => {
+    try {
+      const payload = await authedFetch(
+        `/api/arena/multiplayer/matchmaking?game_mode=${selectedGameMode}`,
+        { cache: "no-store" }
+      );
+      const snapshot = (payload.matchmaking ?? null) as
+        | {
+            players_searching?: unknown;
+            estimated_wait_seconds?: unknown;
+            search_window_seconds?: unknown;
+          }
+        | null;
+      if (!snapshot) {
+        setQueueSnapshot(null);
+        return;
+      }
+      setQueueSnapshot({
+        players_searching: Number.isFinite(Number(snapshot.players_searching))
+          ? Math.max(0, Number(snapshot.players_searching))
+          : 0,
+        estimated_wait_seconds: Number.isFinite(Number(snapshot.estimated_wait_seconds))
+          ? Math.max(1, Number(snapshot.estimated_wait_seconds))
+          : 8,
+        search_window_seconds: Number.isFinite(Number(snapshot.search_window_seconds))
+          ? Math.max(1, Number(snapshot.search_window_seconds))
+          : undefined,
+      });
+    } catch {
+      // Keep queue snapshot silent to avoid noisy lobby errors.
+    }
+  }, [authedFetch, selectedGameMode]);
+
+  const loadLeaderboard = useCallback(async () => {
+    setLoadingLeaderboard(true);
+    try {
+      const payload = await authedFetch(
+        `/api/arena/multiplayer/leaderboard?mode=${selectedGameMode}&period=${leaderboardPeriod}`,
+        { cache: "no-store" }
+      );
+      const nextLeaderboard = (payload.leaderboard ?? null) as LeaderboardPayload | null;
+      setLeaderboard(nextLeaderboard);
+    } catch {
+      setLeaderboard(null);
+    } finally {
+      setLoadingLeaderboard(false);
+    }
+  }, [authedFetch, leaderboardPeriod, selectedGameMode]);
+
+  const openOfflineSetup = useCallback(() => {
+    setShowOfflineFallback(false);
+    setOfflineRoundResult(null);
+    setOfflineQuestions([]);
+    setOfflineRoundIndex(0);
+    setOfflineYouScore(0);
+    setOfflineBotScore(0);
+    setOfflineSelectedChoice("");
+    setOfflineLocked(false);
+    setPhase("offline_setup");
+  }, []);
+
+  const startOfflineMatch = useCallback(() => {
+    const pool =
+      selectedGameMode === "flag"
+        ? buildFlagPracticeQuestions(offlineTotalQuestions, offlineRegion)
+        : buildQuizPracticeQuestions(offlineTotalQuestions);
+    setOfflineQuestions(pool);
+    setOfflineRoundIndex(0);
+    setOfflineYouScore(0);
+    setOfflineBotScore(0);
+    setOfflineSelectedChoice("");
+    setOfflineRoundResult(null);
+    setOfflineLocked(false);
+    setOfflineSecondsLeft(offlineTimerSeconds);
+    setPhase("offline_duel");
+  }, [offlineRegion, offlineTimerSeconds, offlineTotalQuestions, selectedGameMode]);
+
+  const submitOfflineAnswer = useCallback(
+    (timedOut = false) => {
+      if (phase !== "offline_duel" || offlineLocked || offlineQuestions.length === 0) {
+        return;
+      }
+      const current = offlineQuestions[offlineRoundIndex];
+      if (!current) return;
+      const picked = timedOut ? "" : offlineSelectedChoice.trim();
+      if (!timedOut && picked.length === 0) {
+        setError("Choose one option before locking answer.");
+        return;
+      }
+      const successChance = OFFLINE_DIFFICULTY_SUCCESS[offlineDifficulty];
+      const distractors = current.options.filter((option) => option !== current.correct_answer);
+      const botCorrect = Math.random() <= successChance;
+      const botAnswer = botCorrect
+        ? current.correct_answer
+        : distractors[Math.floor(Math.random() * Math.max(distractors.length, 1))] ??
+          current.options[0] ??
+          "";
+      const youCorrect = picked.length > 0 && picked === current.correct_answer;
+      setOfflineLocked(true);
+      if (youCorrect) {
+        setOfflineYouScore((prev) => prev + 1);
+      }
+      if (botCorrect) {
+        setOfflineBotScore((prev) => prev + 1);
+      }
+      setOfflineRoundResult({
+        you_answer: picked || "Time's up",
+        bot_answer: botAnswer || "No answer",
+        correct_answer: current.correct_answer,
+        you_correct: youCorrect,
+        bot_correct: botCorrect,
+        banner: youCorrect === botCorrect ? "Balanced clash" : youCorrect ? "You take the round" : "EkoBot strikes back",
+      });
+      setPhase("offline_revealing");
+    },
+    [
+      offlineDifficulty,
+      offlineLocked,
+      offlineQuestions,
+      offlineRoundIndex,
+      offlineSelectedChoice,
+      phase,
+    ]
+  );
+
   const startMatchmaking = useCallback(async () => {
     if (loading) return;
     if (arenaAccess?.locked) {
@@ -527,6 +891,7 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
     if (!ok) return;
     setLoading(true);
     setError("");
+    setShowOfflineFallback(false);
     setPhase("searching");
     setRoom(null);
     try {
@@ -700,6 +1065,9 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
       if (pulseOppTimeoutRef.current !== null) {
         window.clearTimeout(pulseOppTimeoutRef.current);
       }
+      if (offlineTimeoutRef.current !== null) {
+        window.clearTimeout(offlineTimeoutRef.current);
+      }
     };
   }, [loadArenaAccess, loadProfile]);
 
@@ -753,6 +1121,25 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
   }, [loadArenaAccess, room?.id]);
 
   useEffect(() => {
+    if (phase !== "lobby" && phase !== "searching") {
+      return;
+    }
+    void loadQueueSnapshot();
+    const id = window.setInterval(() => {
+      void loadQueueSnapshot();
+    }, 6_000);
+    return () => window.clearInterval(id);
+  }, [loadQueueSnapshot, phase]);
+
+  useEffect(() => {
+    const focusPhases: Phase[] = ["duel", "revealing", "offline_duel", "offline_revealing"];
+    if (focusPhases.includes(phase)) {
+      return;
+    }
+    void loadLeaderboard();
+  }, [loadLeaderboard, phase]);
+
+  useEffect(() => {
     if (phase !== "searching") return;
     const linesLength = selectedGameMode === "flag" ? FLAG_SEARCH_LINES.length : SEARCH_LINES.length;
     const id = window.setInterval(() => {
@@ -760,6 +1147,34 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
     }, 1500);
     return () => window.clearInterval(id);
   }, [phase, selectedGameMode]);
+
+  useEffect(() => {
+    if (
+      phase !== "searching" ||
+      !room?.matchmaking?.search_expires_at ||
+      room.status !== "waiting"
+    ) {
+      setSearchSecondsLeft(null);
+      return;
+    }
+    let refreshRequested = false;
+    const update = () => {
+      const deadline = Date.parse(room.matchmaking.search_expires_at ?? "");
+      if (!Number.isFinite(deadline)) {
+        setSearchSecondsLeft(null);
+        return;
+      }
+      const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setSearchSecondsLeft(remaining);
+      if (remaining <= 0 && !refreshRequested) {
+        refreshRequested = true;
+        void refreshRoom(room.id, { force: true });
+      }
+    };
+    update();
+    const id = window.setInterval(update, 250);
+    return () => window.clearInterval(id);
+  }, [phase, refreshRoom, room?.id, room?.matchmaking?.search_expires_at, room?.status]);
 
   useEffect(() => {
     if (!room?.id || phase === "lobby" || phase === "finished") return;
@@ -778,7 +1193,12 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
   useEffect(() => {
     if (!room) return;
     if (room.status === "abandoned") {
-      setError("Matchmaking session expired or disconnected. Start a new duel.");
+      if (room.lifecycle_event === "no_players_available") {
+        setError("No players available right now.");
+        setShowOfflineFallback(true);
+      } else {
+        setError("Matchmaking session expired or disconnected. Start a new duel.");
+      }
       setRoom(null);
       setPhase("lobby");
       return;
@@ -786,6 +1206,7 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
     if (room.status === "finished") {
       const id = window.setTimeout(() => setPhase("finished"), 700);
       setVictoryFlash(true);
+      setShowOfflineFallback(false);
       const clear = window.setTimeout(() => setVictoryFlash(false), 950);
       return () => {
         window.clearTimeout(id);
@@ -793,10 +1214,12 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
       };
     }
     if (room.status === "waiting") {
+      setShowOfflineFallback(false);
       setPhase("searching");
       return;
     }
     if (room.status === "matched") {
+      setShowOfflineFallback(false);
       if (room.game_mode === "flag") {
         return setPhase("searching");
       }
@@ -804,6 +1227,7 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
     }
     if (room.status === "revealing") return setPhase("revealing");
     if (room.status === "active" && room.opponent && !room.waiting_for_opponent) {
+      setShowOfflineFallback(false);
       if (phase === "searching" || phase === "lobby" || phase === "found") setPhase("found");
       else if (phase === "voting") setPhase("found");
       else if (phase === "revealing") setPhase(room.current_question_index === 1 ? "topic_intro" : "duel");
@@ -812,6 +1236,56 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
     }
     setPhase("searching");
   }, [phase, room]);
+
+  useEffect(() => {
+    if (phase !== "offline_duel") {
+      return;
+    }
+    if (offlineQuestions.length === 0) {
+      setPhase("offline_setup");
+      return;
+    }
+    setOfflineSecondsLeft(offlineTimerSeconds);
+    const id = window.setInterval(() => {
+      setOfflineSecondsLeft((prev) => {
+        if (prev <= 1) {
+          window.setTimeout(() => submitOfflineAnswer(true), 0);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [offlineQuestions.length, offlineTimerSeconds, phase, submitOfflineAnswer]);
+
+  useEffect(() => {
+    if (phase !== "offline_revealing") {
+      if (offlineTimeoutRef.current !== null) {
+        window.clearTimeout(offlineTimeoutRef.current);
+        offlineTimeoutRef.current = null;
+      }
+      return;
+    }
+    offlineTimeoutRef.current = window.setTimeout(() => {
+      const nextIndex = offlineRoundIndex + 1;
+      if (nextIndex >= offlineQuestions.length) {
+        setPhase("offline_finished");
+        return;
+      }
+      setOfflineRoundIndex(nextIndex);
+      setOfflineSelectedChoice("");
+      setOfflineRoundResult(null);
+      setOfflineLocked(false);
+      setOfflineSecondsLeft(offlineTimerSeconds);
+      setPhase("offline_duel");
+    }, 1200);
+    return () => {
+      if (offlineTimeoutRef.current !== null) {
+        window.clearTimeout(offlineTimeoutRef.current);
+        offlineTimeoutRef.current = null;
+      }
+    };
+  }, [offlineQuestions.length, offlineRoundIndex, offlineTimerSeconds, phase]);
 
   useEffect(() => {
     if (!room) return;
@@ -953,7 +1427,8 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
   const isFlagMode = activeGameMode === "flag";
   const isDuelPhase = phase === "duel" && room?.status === "active";
   const isRevealPhase = phase === "revealing" && Boolean(room?.reveal);
-  const isFocusMode = Boolean(isDuelPhase || isRevealPhase);
+  const isOfflineFocus = phase === "offline_duel" || phase === "offline_revealing";
+  const isFocusMode = Boolean(isDuelPhase || isRevealPhase || isOfflineFocus);
   const isHeroFlagRound = isFlagMode && isFocusMode;
   const timerWarning = isHeroFlagRound && secondsLeft <= 5;
   const timerCritical = isHeroFlagRound && secondsLeft <= 3;
@@ -966,6 +1441,12 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
   const answerInputModeLabel = "MCQ";
   const canSwitchMode = !room || room.status === "finished" || room.status === "abandoned";
   const searchLines = selectedGameMode === "flag" ? FLAG_SEARCH_LINES : SEARCH_LINES;
+  const offlineCurrentQuestion = offlineQuestions[offlineRoundIndex] ?? null;
+  const offlineProgress =
+    offlineQuestions.length > 0
+      ? Math.max(0, Math.min(100, ((offlineRoundIndex + 1) / offlineQuestions.length) * 100))
+      : 0;
+  const offlineBotName = `EkoBot (${offlineDifficulty})`;
   const resultGain = useMemo(() => {
     if (!room || phase !== "finished") return 0;
     const winner = room.summary?.winner;
@@ -1038,7 +1519,7 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
               <div className="min-w-[220px] rounded-xl border border-slate-700/80 bg-slate-900/70 px-3 py-2">
                 <p className="text-[11px] uppercase tracking-[0.12em] text-slate-400">Rank</p>
                 <p className={`text-sm font-semibold ${isFlagMode ? "text-sky-100" : "text-violet-100"}`}>
-                  {divisionLabel(profile.division)} • {profile.elo_rating} pts
+                  {divisionIcon(profile.division)} {divisionLabel(profile.division)} • {profile.elo_rating} pts
                 </p>
                 <p className="mt-1 text-[11px] text-slate-400">
                   Mode: {selectedGameMode === "flag" ? "Flag Duel" : "Quiz Duel"}
@@ -1082,7 +1563,7 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
                 className="rounded-full border border-slate-700/80 bg-slate-900/75 px-2.5 py-1 text-[11px] font-semibold text-slate-200"
                 title="Current rank"
               >
-                {divisionLabel(profile.division)} • {profile.elo_rating} pts
+                {divisionIcon(profile.division)} {divisionLabel(profile.division)} • {profile.elo_rating} pts
               </button>
             ) : null}
           </div>
@@ -1119,7 +1600,7 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
                     : "border-slate-700/80 bg-slate-900/70 text-slate-200 hover:border-slate-500/80"
                 } disabled:cursor-not-allowed disabled:opacity-60`}
               >
-                {mode === "flag" ? "Flag Duel ??" : "Quiz Duel ??"}
+                {mode === "flag" ? "Flag Duel" : "Quiz Duel"}
               </button>
             );
           })}
@@ -1176,6 +1657,10 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
         {phase === "lobby" ? (
           <div className="space-y-4">
             <p className="text-sm text-slate-300">Enter matchmaking to challenge a real opponent.</p>
+            <div className="inline-flex items-center gap-2 rounded-lg border border-slate-700/80 bg-slate-900/70 px-3 py-2 text-xs text-slate-300">
+              <span className="font-semibold text-slate-100">Players searching now:</span>
+              <span>{queueSnapshot?.players_searching ?? 0}</span>
+            </div>
               <button
                 type="button"
                 onClick={() => void startMatchmaking()}
@@ -1194,12 +1679,53 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
                     ? "Join Random Flag Duel"
                     : "Join Random Duel"}
               </button>
+            {showOfflineFallback ? (
+              <div className="rounded-xl border border-slate-700/80 bg-slate-900/70 p-3">
+                <p className="text-sm font-semibold text-slate-100">No players available right now.</p>
+                <p className="mt-1 text-xs text-slate-400">
+                  You can start an offline practice session immediately.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={openOfflineSetup}
+                    className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                      isFlagMode
+                        ? "border-sky-300/45 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30"
+                        : "border-violet-300/45 bg-violet-500/20 text-violet-100 hover:bg-violet-500/30"
+                    }`}
+                  >
+                    Play vs EkoBot
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openOfflineSetup}
+                    className="rounded-xl border border-slate-700/80 bg-slate-950/60 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-slate-500/80"
+                  >
+                    Practice solo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void startMatchmaking()}
+                    disabled={loading}
+                    className="rounded-xl border border-slate-700/80 bg-slate-950/60 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-slate-500/80 disabled:opacity-60"
+                  >
+                    Try again
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
         {phase === "searching" ? (
           <div className="space-y-4">
             <p className="text-sm font-semibold text-violet-100">Searching for opponent</p>
+            {searchSecondsLeft !== null ? (
+              <p className="text-xs text-slate-300">
+                Search window: {searchSecondsLeft}s
+              </p>
+            ) : null}
             <div className="grid gap-4 md:grid-cols-[180px_1fr]">
               <div className="relative mx-auto h-40 w-40">
                 <div className="absolute inset-0 rounded-full border border-violet-300/35" />
@@ -1218,13 +1744,13 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
                   <div className="rounded-lg border border-slate-700/80 bg-slate-900/70 px-3 py-2">
                     <p className="text-[11px] uppercase tracking-[0.12em] text-slate-400">Players searching</p>
                     <p className="text-base font-semibold text-slate-100">
-                      {room?.matchmaking?.players_searching ?? 1}
+                      {room?.matchmaking?.players_searching ?? queueSnapshot?.players_searching ?? 0}
                     </p>
                   </div>
                   <div className="rounded-lg border border-slate-700/80 bg-slate-900/70 px-3 py-2">
                     <p className="text-[11px] uppercase tracking-[0.12em] text-slate-400">Estimated wait</p>
                     <p className="text-base font-semibold text-slate-100">
-                      ~{room?.matchmaking?.estimated_wait_seconds ?? 8}s
+                      ~{room?.matchmaking?.estimated_wait_seconds ?? queueSnapshot?.estimated_wait_seconds ?? 8}s
                     </p>
                   </div>
                 </div>
@@ -1311,6 +1837,234 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
             <p className="text-lg font-semibold text-slate-100">{topicLabel}</p>
             {subtopicLabel ? <p className="text-sm text-slate-300">Subtopic: {subtopicLabel}</p> : null}
             <p className="text-sm text-slate-300">Prepare for round 1.</p>
+          </div>
+        ) : null}
+
+        {phase === "offline_setup" ? (
+          <div className="space-y-4 rounded-xl border border-slate-700/80 bg-slate-900/70 p-4">
+            <div>
+              <p className="text-sm font-semibold text-slate-100">Offline Practice vs EkoBot</p>
+              <p className="mt-1 text-xs text-slate-400">
+                Practice mode only. This does not affect ranked MMR or leaderboard.
+              </p>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              <label className="space-y-1">
+                <span className="text-xs uppercase tracking-[0.12em] text-slate-400">Difficulty</span>
+                <select
+                  value={offlineDifficulty}
+                  onChange={(event) => setOfflineDifficulty(event.target.value as OfflineDifficulty)}
+                  className="w-full rounded-lg border border-slate-700/80 bg-slate-950/70 px-3 py-2 text-sm text-slate-100 focus:border-violet-300/50 focus:outline-none"
+                >
+                  <option value="easy">Easy</option>
+                  <option value="normal">Normal</option>
+                  <option value="hard">Hard</option>
+                  <option value="expert">Expert</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs uppercase tracking-[0.12em] text-slate-400">Time per question</span>
+                <select
+                  value={offlineTimerSeconds}
+                  onChange={(event) => setOfflineTimerSeconds(Number(event.target.value))}
+                  className="w-full rounded-lg border border-slate-700/80 bg-slate-950/70 px-3 py-2 text-sm text-slate-100 focus:border-violet-300/50 focus:outline-none"
+                >
+                  {OFFLINE_TIMER_OPTIONS.map((seconds) => (
+                    <option key={`offline-timer-${seconds}`} value={seconds}>
+                      {seconds}s
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs uppercase tracking-[0.12em] text-slate-400">Questions</span>
+                <select
+                  value={offlineTotalQuestions}
+                  onChange={(event) => setOfflineTotalQuestions(Number(event.target.value))}
+                  className="w-full rounded-lg border border-slate-700/80 bg-slate-950/70 px-3 py-2 text-sm text-slate-100 focus:border-violet-300/50 focus:outline-none"
+                >
+                  {OFFLINE_QUESTION_COUNTS.map((count) => (
+                    <option key={`offline-count-${count}`} value={count}>
+                      {count}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs uppercase tracking-[0.12em] text-slate-400">Region pack</span>
+                <select
+                  value={offlineRegion}
+                  onChange={(event) => setOfflineRegion(event.target.value as OfflineRegion)}
+                  disabled={selectedGameMode !== "flag"}
+                  className="w-full rounded-lg border border-slate-700/80 bg-slate-950/70 px-3 py-2 text-sm text-slate-100 focus:border-violet-300/50 focus:outline-none disabled:opacity-60"
+                >
+                  {OFFLINE_REGION_OPTIONS.map((region) => (
+                    <option key={`offline-region-${region.value}`} value={region.value}>
+                      {region.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={startOfflineMatch}
+                className={`rounded-xl border px-4 py-2 text-sm font-semibold transition ${
+                  isFlagMode
+                    ? "border-sky-300/45 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30"
+                    : "border-violet-300/45 bg-violet-500/20 text-violet-100 hover:bg-violet-500/30"
+                }`}
+              >
+                Start practice match
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowOfflineFallback(false);
+                  setPhase("lobby");
+                }}
+                className="rounded-xl border border-slate-700/80 bg-slate-950/60 px-4 py-2 text-sm text-slate-200 transition hover:border-slate-500/80"
+              >
+                Back
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {(phase === "offline_duel" || phase === "offline_revealing") && offlineCurrentQuestion ? (
+          <div className="space-y-4">
+            <div className={`h-2 overflow-hidden rounded-full border bg-slate-900/70 ${isFlagMode ? "border-sky-300/30" : "border-violet-300/30"}`}>
+              <div
+                className={`h-full transition-all duration-500 ease-in-out ${
+                  isFlagMode ? "bg-sky-400/80" : "bg-violet-400/80"
+                }`}
+                style={{ width: `${offlineProgress}%` }}
+              />
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-sm font-semibold text-slate-100">
+                Practice Q {offlineRoundIndex + 1}/{offlineQuestions.length} | {offlineDifficulty}
+              </p>
+              <span className="rounded-lg border border-slate-700/80 bg-slate-900/70 px-3 py-2 text-sm font-semibold text-slate-100">
+                {offlineSecondsLeft}s
+              </span>
+            </div>
+            <div className="rounded-xl border border-slate-700/80 bg-slate-900/72 p-3 text-center">
+              <p className="text-4xl font-extrabold tracking-tight text-slate-100">
+                {offlineYouScore} - {offlineBotScore}
+              </p>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <div className="rounded-lg border border-emerald-300/35 bg-emerald-500/12 px-3 py-2 text-left">
+                  <p className="text-[11px] uppercase tracking-[0.12em] text-emerald-100/80">You</p>
+                  <p className="text-sm font-semibold text-slate-100">{profile?.pseudo || "You"}</p>
+                </div>
+                <div className="rounded-lg border border-slate-700/80 bg-slate-950/65 px-3 py-2 text-left">
+                  <p className="text-[11px] uppercase tracking-[0.12em] text-slate-400">Opponent</p>
+                  <p className="text-sm font-semibold text-slate-100">{offlineBotName}</p>
+                </div>
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-700/80 bg-slate-900/75 p-3">
+              {offlineCurrentQuestion.flag_emoji ? (
+                <div className="mb-3 flex flex-col items-center gap-2 rounded-xl border border-slate-700/70 bg-slate-950/70 p-4">
+                  <div className="text-7xl leading-none sm:text-8xl">{offlineCurrentQuestion.flag_emoji}</div>
+                  <p className="text-sm text-slate-200">Select the country that matches this flag.</p>
+                </div>
+              ) : null}
+              <p className="text-lg font-semibold leading-7 text-slate-100">{offlineCurrentQuestion.question}</p>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {offlineCurrentQuestion.options.map((option, index) => (
+                <button
+                  key={`offline-option-${offlineRoundIndex}-${option}-${index}`}
+                  type="button"
+                  disabled={offlineLocked}
+                  onClick={() => setOfflineSelectedChoice(option)}
+                  className={`rounded-xl border px-3 py-2 text-left text-sm transition-all duration-200 ${
+                    offlineSelectedChoice === option
+                      ? "border-violet-300/55 bg-violet-500/20 text-violet-100"
+                      : "border-slate-700/80 bg-slate-900/70 text-slate-200 hover:border-violet-300/35"
+                  } disabled:opacity-70`}
+                >
+                  <span className="mr-2 text-xs text-slate-400">{String.fromCharCode(65 + index)}.</span>
+                  {option}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => submitOfflineAnswer(false)}
+                disabled={offlineLocked || offlineSelectedChoice.trim().length === 0}
+                className="rounded-xl border border-violet-300/45 bg-violet-500/20 px-4 py-2 text-sm font-semibold text-violet-100 transition hover:bg-violet-500/30 disabled:opacity-60"
+              >
+                Lock Answer
+              </button>
+              {phase === "offline_revealing" && offlineRoundResult ? (
+                <p className="text-sm text-slate-200">{offlineRoundResult.banner}</p>
+              ) : null}
+            </div>
+            {phase === "offline_revealing" && offlineRoundResult ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-slate-700/80 bg-slate-900/70 p-3">
+                  <p className="text-xs uppercase tracking-[0.12em] text-slate-400">You</p>
+                  <p className="mt-1 text-sm text-slate-100">{offlineRoundResult.you_answer}</p>
+                  <p className={`mt-2 text-xs font-semibold ${offlineRoundResult.you_correct ? "text-emerald-100" : "text-red-100"}`}>
+                    {offlineRoundResult.you_correct ? "Correct" : "Wrong"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-700/80 bg-slate-900/70 p-3">
+                  <p className="text-xs uppercase tracking-[0.12em] text-slate-400">{offlineBotName}</p>
+                  <p className="mt-1 text-sm text-slate-100">{offlineRoundResult.bot_answer}</p>
+                  <p className={`mt-2 text-xs font-semibold ${offlineRoundResult.bot_correct ? "text-emerald-100" : "text-red-100"}`}>
+                    {offlineRoundResult.bot_correct ? "Correct" : "Wrong"}
+                  </p>
+                </div>
+                <div className="sm:col-span-2 rounded-xl border border-slate-700/80 bg-slate-900/70 p-3">
+                  <p className="text-xs uppercase tracking-[0.12em] text-slate-400">Correct answer</p>
+                  <p className="mt-1 text-sm font-semibold text-emerald-100">{offlineRoundResult.correct_answer}</p>
+                  <p className="mt-2 text-xs text-slate-300">{offlineCurrentQuestion.explanation}</p>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {phase === "offline_finished" ? (
+          <div className="space-y-4 rounded-xl border border-violet-300/35 bg-violet-500/12 p-4">
+            <p className="text-2xl font-bold text-slate-100">
+              {offlineYouScore === offlineBotScore
+                ? "Practice draw"
+                : offlineYouScore > offlineBotScore
+                  ? "Practice victory"
+                  : "Practice defeat"}
+            </p>
+            <p className="text-sm text-slate-200">
+              Final score: {offlineYouScore} - {offlineBotScore}
+            </p>
+            <p className="text-xs text-slate-400">
+              Practice matches are offline and do not affect ranked MMR.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={openOfflineSetup}
+                className="rounded-xl border border-violet-300/45 bg-violet-500/20 px-4 py-2 text-sm font-semibold text-violet-100 transition hover:bg-violet-500/30"
+              >
+                New practice
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowOfflineFallback(false);
+                  setPhase("lobby");
+                }}
+                className="rounded-xl border border-slate-700/80 bg-slate-900/70 px-4 py-2 text-sm text-slate-200 transition hover:border-violet-300/35"
+              >
+                Back to Arena
+              </button>
+            </div>
           </div>
         ) : null}
 
@@ -1734,6 +2488,72 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
           </div>
         ) : null}
       </div>
+
+      {!isFocusMode ? (
+        <div className="rounded-2xl border border-slate-700/80 bg-slate-950/70 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs uppercase tracking-[0.12em] text-slate-400">Leaderboard</p>
+              <p className="text-sm font-semibold text-slate-100">
+                {selectedGameMode === "flag" ? "Flag Duel rankings" : "Quiz Duel rankings"}
+              </p>
+              {leaderboard?.visibility === "beta" ? (
+                <p className="mt-1 text-xs text-amber-200">
+                  Beta ranking: full tiers unlock at 20 active ranked players.
+                </p>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {(["today", "7d", "30d", "all"] as const).map((period) => (
+                <button
+                  key={`leaderboard-period-${period}`}
+                  type="button"
+                  onClick={() => setLeaderboardPeriod(period)}
+                  className={`rounded-lg border px-2 py-1 text-xs transition ${
+                    leaderboardPeriod === period
+                      ? "border-violet-300/55 bg-violet-500/20 text-violet-100"
+                      : "border-slate-700/80 bg-slate-900/70 text-slate-300 hover:border-slate-500/80"
+                  }`}
+                >
+                  {period === "today" ? "Today" : period === "7d" ? "7 days" : period === "30d" ? "30 days" : "All"}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-3 overflow-hidden rounded-xl border border-slate-700/70">
+            {loadingLeaderboard ? (
+              <p className="px-3 py-3 text-sm text-slate-400">Loading leaderboard...</p>
+            ) : !leaderboard || leaderboard.entries.length === 0 ? (
+              <p className="px-3 py-3 text-sm text-slate-400">No ranked activity yet.</p>
+            ) : (
+              <div className="max-h-72 overflow-y-auto">
+                {leaderboard.entries.map((entry) => (
+                  <div
+                    key={`leaderboard-entry-${entry.user_id}-${entry.position}`}
+                    className="grid grid-cols-[auto_1fr_auto_auto] items-center gap-3 border-b border-slate-800/80 bg-slate-900/60 px-3 py-2 last:border-b-0"
+                  >
+                    <span className="text-xs font-semibold text-slate-300">#{entry.position}</span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-100">
+                        {entry.rank_icon ? `${entry.rank_icon} ` : ""}
+                        {entry.pseudo}
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        {entry.wins}W {entry.losses}L {entry.draws}D | {entry.win_rate.toFixed(1)}%
+                      </p>
+                    </div>
+                    <span className="text-sm font-semibold text-slate-100">{entry.mmr}</span>
+                    <span className="text-xs text-slate-400">
+                      {entry.rank_tier ? entry.rank_tier : "Beta"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
 
       {showPseudoModal ? (
         <div className="fixed inset-0 z-[10080] flex items-center justify-center bg-slate-950/75 px-4">
