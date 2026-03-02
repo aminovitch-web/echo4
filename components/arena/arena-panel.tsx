@@ -517,7 +517,7 @@ export default function ArenaPanel({
               </span>
             </div>
             <span className="rounded-full border border-slate-700/80 bg-slate-900/75 px-2.5 py-1 text-[11px] font-semibold text-slate-200">
-              ?? Echo
+              🤖 Echo
             </span>
           </div>
         </div>
@@ -525,7 +525,7 @@ export default function ArenaPanel({
         <div className="rounded-2xl border border-emerald-300/25 bg-slate-950/70 p-5">
           <p className="text-xs font-semibold uppercase tracking-[0.12em] text-emerald-100/80">Games</p>
           <p className="mt-2 text-lg font-semibold text-slate-100">
-            {isConfig || starting ? "?? " : ""}
+            {isConfig || starting ? "⚡ " : ""}
             {isConfig || starting ? welcomeText || "Welcome." : "EkoArena"}
           </p>
         </div>
@@ -542,7 +542,7 @@ export default function ArenaPanel({
                 ))}
               </div>
               <div className="flex flex-wrap gap-2">
-                <button type="button" disabled={starting} onClick={() => setPickedTopic(randomTopic(session.suggested_topics ?? []))} className="rounded-xl border border-slate-700/80 bg-slate-900/70 px-3 py-1.5 text-sm text-slate-200 transition hover:border-emerald-300/35">?? Generate Random Topic</button>
+                <button type="button" disabled={starting} onClick={() => setPickedTopic(randomTopic(session.suggested_topics ?? []))} className="rounded-xl border border-slate-700/80 bg-slate-900/70 px-3 py-1.5 text-sm text-slate-200 transition hover:border-emerald-300/35">🎲 Generate Random Topic</button>
                 <input value={topicInput} disabled={starting} onChange={(event) => setTopicInput(event.target.value.slice(0, 120))} placeholder="Or enter your own topic..." className="min-w-[240px] flex-1 rounded-xl border border-slate-700/80 bg-slate-900/70 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-emerald-300/50 focus:outline-none" />
               </div>
             </section>
@@ -586,7 +586,7 @@ export default function ArenaPanel({
               </div>
             </section>
 
-            <button type="button" disabled={starting || arenaLocked} onClick={() => { void startDuel(); }} className="inline-flex items-center rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-4 py-2 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/30 disabled:opacity-60">?? Start the Duel</button>
+            <button type="button" disabled={starting || arenaLocked} onClick={() => { void startDuel(); }} className="inline-flex items-center rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-4 py-2 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-500/30 disabled:opacity-60">⚔️ Start the Duel</button>
           </div>
 
           {starting ? (
@@ -617,7 +617,7 @@ export default function ArenaPanel({
               }`}
               title="Leave session"
             >
-              {leaving ? "…" : isSoloFocusMode ? "×" : "Leave session"}
+              {leaving ? "..." : isSoloFocusMode ? "X" : "Leave session"}
             </button>
           </div>
 
@@ -632,12 +632,12 @@ export default function ArenaPanel({
 
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm font-semibold text-slate-100">EkoArena | Q {session.current_question_index}/{session.total_questions} | Difficulty: {DIFFICULTY_TIERS.find((d) => d.tier === tier)?.label ?? "Competitive"}</p>
-            <span className={`inline-flex items-center rounded-xl border px-3 py-1.5 text-sm font-semibold ${timerClass}`}>? {secondsLeft}s</span>
+            <span className={`inline-flex items-center rounded-xl border px-3 py-1.5 text-sm font-semibold ${timerClass}`}>⏱️ {secondsLeft}s</span>
           </div>
 
           <div className="grid gap-2 sm:grid-cols-2">
-            <div className={`rounded-xl border px-3 py-2 text-sm transition-all duration-300 ${scoreEchoGlow ? "border-red-300/70 bg-red-500/25 text-red-100 shadow-[0_0_22px_rgba(248,113,113,0.35)]" : "border-slate-700/80 bg-slate-900/70 text-slate-200"} ${scoreEchoImpact ? "translate-x-[1px] scale-[1.05]" : "translate-x-0 scale-100"}`}>?? Echo: <span className="font-semibold text-slate-100">{scoreEcho}</span></div>
-            <div className={`rounded-xl border px-3 py-2 text-sm transition-all duration-300 ${scoreUserGlow ? "border-emerald-300/70 bg-emerald-500/25 text-emerald-100 shadow-[0_0_22px_rgba(16,185,129,0.35)]" : "border-emerald-300/35 bg-emerald-500/15 text-emerald-100"} ${scoreUserImpact ? "-translate-x-[1px] scale-[1.05]" : "translate-x-0 scale-100"}`}>?? You: <span className="font-semibold">{scoreUser}</span></div>
+            <div className={`rounded-xl border px-3 py-2 text-sm transition-all duration-300 ${scoreEchoGlow ? "border-red-300/70 bg-red-500/25 text-red-100 shadow-[0_0_22px_rgba(248,113,113,0.35)]" : "border-slate-700/80 bg-slate-900/70 text-slate-200"} ${scoreEchoImpact ? "translate-x-[1px] scale-[1.05]" : "translate-x-0 scale-100"}`}>🤖 Echo: <span className="font-semibold text-slate-100">{scoreEcho}</span></div>
+            <div className={`rounded-xl border px-3 py-2 text-sm transition-all duration-300 ${scoreUserGlow ? "border-emerald-300/70 bg-emerald-500/25 text-emerald-100 shadow-[0_0_22px_rgba(16,185,129,0.35)]" : "border-emerald-300/35 bg-emerald-500/15 text-emerald-100"} ${scoreUserImpact ? "-translate-x-[1px] scale-[1.05]" : "translate-x-0 scale-100"}`}>🔥 You: <span className="font-semibold">{scoreUser}</span></div>
           </div>
 
           <div className={`rounded-xl border border-slate-700/80 bg-slate-900/75 ${isSoloFocusMode ? "p-3" : "p-4"}`}>
@@ -674,7 +674,7 @@ export default function ArenaPanel({
             <textarea value={textAnswer} maxLength={200} disabled={submitting || roundState !== "question_active"} onChange={(event) => setTextAnswer(event.target.value.slice(0, 200))} placeholder="Your answer (max 200 chars)" rows={3} className="w-full resize-none rounded-xl border border-slate-700/80 bg-slate-900/75 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-emerald-300/50 focus:outline-none" />
           )}
 
-          <button type="button" disabled={!canSubmit || submitting || roundState !== "question_active"} onClick={() => { void submitAnswer(false); }} className={`inline-flex items-center rounded-xl border border-emerald-300/45 px-4 py-2 text-sm font-semibold text-emerald-100 transition disabled:opacity-60 ${roundState === "evaluating" || submitting ? "animate-pulse bg-emerald-500/25" : "bg-emerald-500/20 hover:bg-emerald-500/30"}`}>{roundState === "evaluating" || submitting ? "?? Echo is analyzing..." : "Submit Answer"}</button>
+          <button type="button" disabled={!canSubmit || submitting || roundState !== "question_active"} onClick={() => { void submitAnswer(false); }} className={`inline-flex items-center rounded-xl border border-emerald-300/45 px-4 py-2 text-sm font-semibold text-emerald-100 transition disabled:opacity-60 ${roundState === "evaluating" || submitting ? "animate-pulse bg-emerald-500/25" : "bg-emerald-500/20 hover:bg-emerald-500/30"}`}>{roundState === "evaluating" || submitting ? "🤖 Echo is analyzing..." : "Submit Answer"}</button>
 
           {roundState === "evaluating" ? (
             <div className="rounded-xl border border-slate-700/80 bg-slate-900/70 p-4 text-center text-sm text-slate-200">
@@ -684,7 +684,7 @@ export default function ArenaPanel({
 
           {resolution && roundState !== "evaluating" ? (
             <div className="rounded-xl border border-slate-700/80 bg-slate-900/75 p-4 text-sm text-slate-200 space-y-1">
-              <p><span className="text-slate-400">Your answer:</span> <span className="text-slate-100">{resolution.userAnswer || (resolution.timedOut ? "? Time's up." : "-")}</span></p>
+              <p><span className="text-slate-400">Your answer:</span> <span className="text-slate-100">{resolution.userAnswer || (resolution.timedOut ? "⏱️ Time's up." : "-")}</span></p>
               {showVerdictStage ? (
                 <>
                   <p><span className="text-slate-400">Verdict (You):</span> <span className="font-semibold text-slate-100">{verdictLabel(resolution.verdictUser)}</span></p>
@@ -733,7 +733,7 @@ export default function ArenaPanel({
             {session.rounds.length === 0 ? <p className="text-sm text-slate-400">No rounds found for this duel.</p> : session.rounds.map((round) => (
               <div key={`round-${round.index}-${round.answered_at}`} className="rounded-lg border border-slate-700/70 bg-slate-950/60 p-3 text-sm text-slate-200">
                 <p className="font-semibold text-slate-100">Q{round.index}: {round.question}</p>
-                <p className="text-xs text-slate-300">Your answer: {round.user_answer || (round.timed_out ? "? Time's up." : "-")}</p>
+                <p className="text-xs text-slate-300">Your answer: {round.user_answer || (round.timed_out ? "⏱️ Time's up." : "-")}</p>
                 <p className="text-xs text-slate-300">Echo answer: {round.echo_answer}</p>
                 <p className="text-xs text-slate-400">Verdicts: You {verdictLabel(round.verdict_user)} | Echo {verdictLabel(round.verdict_echo)}</p>
                 <p className="text-xs text-slate-400">Points: You +{round.points_user} | Echo +{round.points_echo}</p>
