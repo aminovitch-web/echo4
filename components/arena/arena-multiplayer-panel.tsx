@@ -1193,12 +1193,38 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
   useEffect(() => {
     if (!room) return;
     if (room.status === "abandoned") {
-      if (room.lifecycle_event === "no_players_available") {
-        setError("No players available right now.");
-        setShowOfflineFallback(true);
-      } else {
-        setError("Matchmaking session expired or disconnected. Start a new duel.");
+      if (phase.startsWith("offline_")) {
+        setRoom(null);
+        return;
       }
+
+      const lifecycleEvent = (room.lifecycle_event ?? "").toLowerCase();
+      const shouldAutoOfflineFallback =
+        lifecycleEvent.includes("no_players_available") ||
+        lifecycleEvent.includes("waiting_timeout");
+      const likelySearchContext =
+        !room.opponent &&
+        (phase === "searching" ||
+          phase === "lobby" ||
+          phase === "found" ||
+          phase === "voting" ||
+          phase === "countdown" ||
+          phase === "topic_intro");
+
+      if (channelRef.current) {
+        void supabase.removeChannel(channelRef.current);
+        channelRef.current = null;
+      }
+
+      if (shouldAutoOfflineFallback || likelySearchContext) {
+        setError("");
+        setShowOfflineFallback(false);
+        setRoom(null);
+        openOfflineSetup();
+        return;
+      }
+
+      setError("Matchmaking session expired or disconnected. Start a new duel.");
       setRoom(null);
       setPhase("lobby");
       return;
@@ -1235,7 +1261,7 @@ export default function ArenaMultiplayerPanel({ onBack, onFocusModeChange }: Pro
       return;
     }
     setPhase("searching");
-  }, [phase, room]);
+  }, [openOfflineSetup, phase, room]);
 
   useEffect(() => {
     if (phase !== "offline_duel") {
