@@ -6,6 +6,7 @@ import {
   DragEvent,
   FormEvent,
   KeyboardEvent,
+  TouchEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -113,6 +114,13 @@ type PendingImageAttachment = {
   id: string;
   file: File;
   previewUrl: string;
+};
+
+type MobileSwipeGesture = {
+  startX: number;
+  startY: number;
+  startedAt: number;
+  viewportWidth: number;
 };
 
 type ChatStreamEvent =
@@ -1029,6 +1037,11 @@ const LANGUAGE_OPTIONS = ["English", "French", "Spanish", "German", "Arabic"];
 const ACTIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "past_due"]);
 const CUSTOM_INSTRUCTIONS_MAX_CHARS = 4_000;
 const MEMORY_PROFILE_TEXT_MAX_CHARS = 1_800;
+const MOBILE_SIDEBAR_BREAKPOINT = 1024;
+const MOBILE_SWIPE_EDGE_PX = 56;
+const MOBILE_SWIPE_OPEN_PX = 52;
+const MOBILE_SWIPE_CLOSE_PX = 44;
+const MOBILE_SWIPE_MAX_DURATION_MS = 850;
 const SETTINGS_TAB_OPTIONS: SettingsTabOption[] = [
   { id: "general", label: "General" },
   { id: "ai_behavior", label: "AI Behavior" },
@@ -1558,6 +1571,7 @@ export default function ChatPage() {
   const modelSelectorMenuRef = useRef<HTMLDivElement | null>(null);
   const accountDropdownButtonRef = useRef<HTMLButtonElement | null>(null);
   const accountDropdownMenuRef = useRef<HTMLDivElement | null>(null);
+  const mobileSwipeGestureRef = useRef<MobileSwipeGesture | null>(null);
 
   const selectedModelOption = useMemo(
     () => getChatModelOption(selectedModel),
@@ -1829,6 +1843,97 @@ export default function ChatPage() {
       document.body.style.overflow = previousOverflow;
     };
   }, [mobileSidebarOpen]);
+
+  const resetMobileSwipeGesture = useCallback(() => {
+    mobileSwipeGestureRef.current = null;
+  }, []);
+
+  const isTouchTargetInteractive = useCallback((target: EventTarget | null) => {
+    if (!(target instanceof HTMLElement)) {
+      return false;
+    }
+
+    return Boolean(
+      target.closest(
+        "button, a, input, textarea, select, [role='button'], [contenteditable='true'], [data-swipe-ignore='true']"
+      )
+    );
+  }, []);
+
+  const handleMainAreaTouchStart = useCallback(
+    (event: TouchEvent<HTMLDivElement>) => {
+      if (typeof window === "undefined" || window.innerWidth >= MOBILE_SIDEBAR_BREAKPOINT) {
+        return;
+      }
+
+      if (event.touches.length !== 1 || isTouchTargetInteractive(event.target)) {
+        resetMobileSwipeGesture();
+        return;
+      }
+
+      const touch = event.touches[0];
+      mobileSwipeGestureRef.current = {
+        startX: touch.clientX,
+        startY: touch.clientY,
+        startedAt: Date.now(),
+        viewportWidth: window.innerWidth,
+      };
+    },
+    [isTouchTargetInteractive, resetMobileSwipeGesture]
+  );
+
+  const handleMainAreaTouchEnd = useCallback(
+    (event: TouchEvent<HTMLDivElement>) => {
+      if (typeof window === "undefined" || window.innerWidth >= MOBILE_SIDEBAR_BREAKPOINT) {
+        resetMobileSwipeGesture();
+        return;
+      }
+
+      const gesture = mobileSwipeGestureRef.current;
+      if (!gesture || event.changedTouches.length === 0) {
+        resetMobileSwipeGesture();
+        return;
+      }
+
+      const touch = event.changedTouches[0];
+      const deltaX = touch.clientX - gesture.startX;
+      const deltaY = touch.clientY - gesture.startY;
+      const gestureDurationMs = Date.now() - gesture.startedAt;
+      const horizontalDistance = Math.abs(deltaX);
+      const verticalDistance = Math.abs(deltaY);
+
+      const startedFromLeftEdge = gesture.startX <= MOBILE_SWIPE_EDGE_PX;
+      const startedFromRightEdge =
+        gesture.startX >= gesture.viewportWidth - MOBILE_SWIPE_EDGE_PX;
+      const isHorizontalGesture =
+        horizontalDistance >= MOBILE_SWIPE_OPEN_PX && horizontalDistance > verticalDistance * 1.2;
+      const isQuickEnough = gestureDurationMs <= MOBILE_SWIPE_MAX_DURATION_MS;
+
+      if (!isHorizontalGesture || !isQuickEnough) {
+        resetMobileSwipeGesture();
+        return;
+      }
+
+      if (!mobileSidebarOpen) {
+        const openFromLeftEdge = startedFromLeftEdge && deltaX > MOBILE_SWIPE_OPEN_PX;
+        const openFromRightEdge = startedFromRightEdge && deltaX < -MOBILE_SWIPE_OPEN_PX;
+
+        if (openFromLeftEdge || openFromRightEdge) {
+          setIsSidebarCollapsed(false);
+          setMobileSidebarOpen(true);
+        }
+        resetMobileSwipeGesture();
+        return;
+      }
+
+      if (deltaX < -MOBILE_SWIPE_CLOSE_PX) {
+        setMobileSidebarOpen(false);
+      }
+
+      resetMobileSwipeGesture();
+    },
+    [mobileSidebarOpen, resetMobileSwipeGesture]
+  );
 
   const conversationsByProjectId = useMemo(() => {
     const map = new Map<string, Conversation[]>();
@@ -7139,6 +7244,28 @@ export default function ChatPage() {
           <div className="flex-1 overflow-y-auto p-2">
             {sidebarExpanded && (
               <>
+                <div className="space-y-3 lg:hidden">
+                  <div className="px-2 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                    Conversation history
+                  </div>
+                  {pinnedConversations.length > 0 && (
+                    <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                      Pinned
+                    </div>
+                  )}
+                  {pinnedConversations.map((conversation) => renderConversationItem(conversation))}
+                  {regularConversations.length > 0 && (
+                    <div className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                      Recent
+                    </div>
+                  )}
+                  {regularConversations.map((conversation) => renderConversationItem(conversation))}
+                  {pinnedConversations.length === 0 && regularConversations.length === 0 && (
+                    <p className="px-2 py-3 text-sm text-slate-500">No conversations yet.</p>
+                  )}
+                </div>
+
+                <div className="hidden lg:block">
                 {projects.length === 0 &&
                   pinnedConversations.length === 0 &&
                   regularConversations.length === 0 && (
@@ -7287,6 +7414,7 @@ export default function ChatPage() {
                 )}
 
                 {regularConversations.map((conversation) => renderConversationItem(conversation))}
+                </div>
 
               </>
             )}
@@ -7294,7 +7422,7 @@ export default function ChatPage() {
 
           <div className="border-t border-emerald-500/15 p-3">
             {sidebarExpanded && (
-              <div className="subscription-summary-card mb-3 rounded-xl border border-emerald-300/30 bg-slate-900/75 px-3 py-2.5">
+              <div className="subscription-summary-card mb-3 hidden rounded-xl border border-emerald-300/30 bg-slate-900/75 px-3 py-2.5 lg:block">
                 <p className="subscription-label text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-100/80">
                   Subscription
                 </p>
@@ -7331,7 +7459,7 @@ export default function ChatPage() {
                 onClick={() => {
                   router.push("/admin-access");
                 }}
-                className="mb-3 inline-flex w-full items-center justify-center rounded-xl border border-sky-300/40 bg-sky-500/15 px-3 py-2 text-sm font-medium text-sky-100 transition hover:bg-sky-500/25"
+                className="mb-3 hidden w-full items-center justify-center rounded-xl border border-sky-300/40 bg-sky-500/15 px-3 py-2 text-sm font-medium text-sky-100 transition hover:bg-sky-500/25 lg:inline-flex"
               >
                 Admin Access
               </button>
@@ -7346,12 +7474,23 @@ export default function ChatPage() {
                 >
                   Settings
                 </button>
+                {isSuperAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      router.push("/admin-access");
+                    }}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-sky-300/40 bg-sky-500/15 px-3 py-2 text-sm font-medium text-sky-100 transition hover:bg-sky-500/25"
+                  >
+                    Admin Access
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={openBuyCreditsLightbox}
                   className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/15 px-3 py-2 text-sm font-medium text-emerald-100 transition hover:bg-emerald-500/25"
                 >
-                  Buy AI Credits
+                  ⚡ Buy AI Credits
                 </button>
                 <button
                   type="button"
@@ -7430,7 +7569,12 @@ export default function ChatPage() {
 
         </aside>
 
-        <div className="relative flex min-w-0 flex-1 flex-col bg-[var(--chat-bg-soft)]">
+        <div
+          className="relative flex min-w-0 flex-1 flex-col bg-[var(--chat-bg-soft)]"
+          onTouchStart={handleMainAreaTouchStart}
+          onTouchEnd={handleMainAreaTouchEnd}
+          onTouchCancel={resetMobileSwipeGesture}
+        >
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_35%,rgba(16,185,129,0.12)_0%,rgba(16,185,129,0.04)_40%,transparent_76%)] opacity-60" />
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_72%_84%,rgba(20,184,166,0.1),transparent_42%)]" />
 
