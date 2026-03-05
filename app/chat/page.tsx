@@ -331,12 +331,12 @@ function DeleteConversationModal({
   onCancel,
   onConfirm,
 }: DeleteConversationModalProps) {
-  if (!conversation) {
+  if (!conversation || typeof window === "undefined") {
     return null;
   }
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+  return createPortal(
+    <div className="fixed inset-0 z-[10090] flex items-center justify-center bg-black/40 p-4">
       <div className="w-full max-w-md rounded-2xl border border-[var(--danger-border)] bg-[var(--surface)] p-6 shadow-[var(--shadow-card)]">
         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--danger-text)]">
           Confirm deletion
@@ -370,7 +370,8 @@ function DeleteConversationModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -387,12 +388,12 @@ function DeleteProjectModal({
   onCancel,
   onConfirm,
 }: DeleteProjectModalProps) {
-  if (!project) {
+  if (!project || typeof window === "undefined") {
     return null;
   }
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+  return createPortal(
+    <div className="fixed inset-0 z-[10090] flex items-center justify-center bg-black/40 p-4">
       <div className="w-full max-w-md rounded-2xl border border-[var(--danger-border)] bg-[var(--surface)] p-6 shadow-[var(--shadow-card)]">
         <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[var(--danger-text)]">
           Confirm deletion
@@ -425,7 +426,8 @@ function DeleteProjectModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -822,6 +824,10 @@ function ConversationActionsMenu({
   return createPortal(
     <div
       data-conversation-menu
+      data-swipe-ignore="true"
+      onMouseDown={(event) => {
+        event.stopPropagation();
+      }}
       className="fixed z-[10000] w-40 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[var(--shadow-card)]"
       style={{ top: menuTop, left: menuLeft }}
     >
@@ -922,7 +928,11 @@ function ConversationActionsMenu({
       </div>
       <button
         type="button"
-        onClick={onDelete}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onDelete();
+        }}
         className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-[var(--danger-text)] transition hover:bg-[var(--danger-bg)]"
       >
         Delete
