@@ -806,7 +806,8 @@ function ConversationActionsMenu({
     return null;
   }
 
-  const handleDeleteAction = (event?: { stopPropagation?: () => void }) => {
+  const handleDeleteAction = (event?: { stopPropagation?: () => void; preventDefault?: () => void }) => {
+    event?.preventDefault?.();
     event?.stopPropagation?.();
     onDelete();
   };
@@ -942,8 +943,6 @@ function ConversationActionsMenu({
       </div>
       <button
         type="button"
-        onPointerUp={handleDeleteAction}
-        onTouchEnd={handleDeleteAction}
         onClick={handleDeleteAction}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
@@ -5344,12 +5343,15 @@ export default function ChatPage() {
     }
   };
 
-  const handleConfirmDeleteConversation = async () => {
-    if (!conversationToDelete || deletingConversation) {
+  const handleDeleteConversation = async (
+    targetConversation: Conversation,
+    options?: { restoreModalOnError?: boolean }
+  ) => {
+    if (deletingConversation) {
       return;
     }
 
-    const targetConversation = conversationToDelete;
+    const restoreModalOnError = options?.restoreModalOnError ?? true;
     const targetConversationId = targetConversation.id;
     const wasActiveConversation = currentConversationId === targetConversationId;
 
@@ -5413,7 +5415,9 @@ export default function ChatPage() {
       setConversations(previousConversations);
       setMessages(previousMessages);
       setCurrentConversationId(previousCurrentConversationId);
-      setConversationToDelete(targetConversation);
+      if (restoreModalOnError) {
+        setConversationToDelete(targetConversation);
+      }
 
       const messageText =
         deleteConversationError instanceof Error
@@ -5423,6 +5427,16 @@ export default function ChatPage() {
     } finally {
       setDeletingConversation(false);
     }
+  };
+
+  const handleConfirmDeleteConversation = async () => {
+    if (!conversationToDelete || deletingConversation) {
+      return;
+    }
+
+    await handleDeleteConversation(conversationToDelete, {
+      restoreModalOnError: true,
+    });
   };
 
   const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -7249,6 +7263,19 @@ export default function ChatPage() {
           onDelete={() => {
             setOpenActionsConversationId(null);
             setActionsAnchorRect(null);
+            if (isMobileViewport && typeof window !== "undefined") {
+              const shouldDelete = window.confirm(
+                "Delete this conversation? This action cannot be undone."
+              );
+              if (!shouldDelete) {
+                return;
+              }
+              setConversationToDelete(null);
+              void handleDeleteConversation(conversation, {
+                restoreModalOnError: false,
+              });
+              return;
+            }
             setConversationToDelete(conversation);
           }}
         />
