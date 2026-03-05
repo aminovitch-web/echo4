@@ -801,23 +801,14 @@ function ConversationActionsMenu({
   onDelete,
 }: ConversationActionsMenuProps) {
   const [moveSubmenuOpen, setMoveSubmenuOpen] = useState(false);
-  const handledDeletePressRef = useRef(false);
 
   if (!open || !anchorRect || typeof window === "undefined") {
     return null;
   }
 
-  const triggerDelete = (event?: { preventDefault?: () => void; stopPropagation?: () => void }) => {
-    event?.preventDefault?.();
+  const handleDeleteAction = (event?: { stopPropagation?: () => void }) => {
     event?.stopPropagation?.();
-    if (handledDeletePressRef.current) {
-      return;
-    }
-    handledDeletePressRef.current = true;
     onDelete();
-    window.setTimeout(() => {
-      handledDeletePressRef.current = false;
-    }, 0);
   };
 
   const MENU_WIDTH = 160;
@@ -840,6 +831,15 @@ function ConversationActionsMenu({
       data-conversation-menu
       data-swipe-ignore="true"
       onMouseDown={(event) => {
+        event.stopPropagation();
+      }}
+      onPointerDown={(event) => {
+        event.stopPropagation();
+      }}
+      onTouchStart={(event) => {
+        event.stopPropagation();
+      }}
+      onClick={(event) => {
         event.stopPropagation();
       }}
       className="fixed z-[10000] w-40 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[var(--shadow-card)]"
@@ -942,9 +942,15 @@ function ConversationActionsMenu({
       </div>
       <button
         type="button"
-        onPointerDown={triggerDelete}
-        onTouchStart={triggerDelete}
-        onClick={triggerDelete}
+        onPointerUp={handleDeleteAction}
+        onTouchEnd={handleDeleteAction}
+        onClick={handleDeleteAction}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            handleDeleteAction(event);
+          }
+        }}
         className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-[var(--danger-text)] transition hover:bg-[var(--danger-bg)]"
       >
         Delete
@@ -967,23 +973,13 @@ function ProjectActionsMenu({
   onRename,
   onDelete,
 }: ProjectActionsMenuProps) {
-  const handledDeletePressRef = useRef(false);
-
   if (!open || !anchorRect || typeof window === "undefined") {
     return null;
   }
 
-  const triggerDelete = (event?: { preventDefault?: () => void; stopPropagation?: () => void }) => {
-    event?.preventDefault?.();
+  const handleDeleteAction = (event?: { stopPropagation?: () => void }) => {
     event?.stopPropagation?.();
-    if (handledDeletePressRef.current) {
-      return;
-    }
-    handledDeletePressRef.current = true;
     onDelete();
-    window.setTimeout(() => {
-      handledDeletePressRef.current = false;
-    }, 0);
   };
 
   const MENU_WIDTH = 160;
@@ -999,6 +995,19 @@ function ProjectActionsMenu({
   return createPortal(
     <div
       data-project-menu
+      data-swipe-ignore="true"
+      onMouseDown={(event) => {
+        event.stopPropagation();
+      }}
+      onPointerDown={(event) => {
+        event.stopPropagation();
+      }}
+      onTouchStart={(event) => {
+        event.stopPropagation();
+      }}
+      onClick={(event) => {
+        event.stopPropagation();
+      }}
       className="fixed z-[10000] w-40 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[var(--shadow-card)]"
       style={{ top: menuTop, left: menuLeft }}
     >
@@ -1011,9 +1020,15 @@ function ProjectActionsMenu({
       </button>
       <button
         type="button"
-        onPointerDown={triggerDelete}
-        onTouchStart={triggerDelete}
-        onClick={triggerDelete}
+        onPointerUp={handleDeleteAction}
+        onTouchEnd={handleDeleteAction}
+        onClick={handleDeleteAction}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            handleDeleteAction(event);
+          }
+        }}
         className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-[var(--danger-text)] transition hover:bg-[var(--danger-bg)]"
       >
         Delete
