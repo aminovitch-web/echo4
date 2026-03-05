@@ -7304,7 +7304,7 @@ export default function ChatPage() {
         </div>
       )}
 
-      <section className="relative flex h-[100dvh] min-h-[100dvh] w-full overflow-x-hidden overflow-y-hidden bg-[var(--chat-bg-soft)]">
+      <section className="fixed inset-0 flex w-full overflow-x-hidden overflow-y-hidden bg-[var(--chat-bg-soft)] lg:relative lg:h-[100dvh] lg:min-h-[100dvh]">
         <div
           className={`fixed inset-0 z-20 bg-black/60 transition lg:hidden ${
             mobileSidebarProgress > 0.01 ? "opacity-100" : "pointer-events-none opacity-0"
@@ -7761,7 +7761,7 @@ export default function ChatPage() {
           <button
             type="button"
             onClick={() => setChatTheme((current) => (current === "dark" ? "light" : "dark"))}
-            className="fixed bottom-[calc(env(safe-area-inset-bottom)+5.25rem)] right-3 z-[10062] inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-200 shadow-[0_0_18px_rgba(16,185,129,0.16)] transition hover:border-emerald-300/40 hover:text-emerald-100 sm:bottom-8 sm:right-8"
+            className="fixed right-3 top-3 z-[10062] inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-200 shadow-[0_0_18px_rgba(16,185,129,0.16)] transition hover:border-emerald-300/40 hover:text-emerald-100 sm:right-4 sm:top-4 lg:bottom-[calc(env(safe-area-inset-bottom)+5.25rem)] lg:right-8 lg:top-auto"
             title={chatTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
             aria-label={chatTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
           >
@@ -7871,7 +7871,7 @@ export default function ChatPage() {
               document.body
             )}
 
-          <div className="relative z-10 flex-1 overflow-y-auto px-2 pb-36 pt-6 sm:px-4 sm:pb-44 sm:pt-10 md:px-8 md:pb-56 md:pt-14">
+          <div className="relative z-10 flex-1 overflow-y-auto overscroll-contain px-2 pb-[calc(env(safe-area-inset-bottom)+10.5rem)] pt-6 sm:px-4 sm:pb-[calc(env(safe-area-inset-bottom)+11rem)] sm:pt-10 md:px-8 md:pb-56 md:pt-14">
             {messages.length === 0 && (
               <div className="pointer-events-none absolute inset-x-0 top-[18%] flex justify-center px-4">
                 <div className="text-center">
@@ -8092,12 +8092,11 @@ export default function ChatPage() {
           </div>
 
           <div
-            className="sticky inset-x-0 bottom-0 z-20 px-2 pb-[calc(env(safe-area-inset-bottom)+0.85rem)] pt-4 sm:px-4 sm:pb-[calc(env(safe-area-inset-bottom)+1rem)] sm:pt-6 md:px-8 md:pb-8 md:pt-10 lg:absolute lg:inset-x-0 lg:bottom-0"
+            className="absolute inset-x-0 bottom-0 z-20 px-2 pb-[calc(env(safe-area-inset-bottom)+0.85rem)] pt-3 sm:px-4 sm:pb-[calc(env(safe-area-inset-bottom)+1rem)] sm:pt-4 md:px-8 md:pb-8 md:pt-10"
             style={
               isMobileViewport
                 ? {
-                    paddingBottom:
-                      "max(calc(env(safe-area-inset-bottom) + 0.95rem), 1rem)",
+                    paddingBottom: "max(calc(env(safe-area-inset-bottom) + 0.95rem), 1rem)",
                   }
                 : undefined
             }
@@ -8208,97 +8207,101 @@ export default function ChatPage() {
                       )}
                     </div>
                   ) : (
-                    <div className="relative z-10 flex flex-wrap items-end gap-2 md:flex-nowrap">
-                      <button
-                        type="button"
-                        onClick={handleOpenImagePicker}
-                        disabled={
-                          loading ||
-                          creatingConversation ||
-                          !hasChatAccess ||
-                          regeneratingMessageId !== null
-                        }
-                        aria-label="Upload image"
-                        title="Upload image (or paste screenshot)"
-                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-base text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        +
-                      </button>
-
-                      <textarea
-                        ref={composerRef}
-                        rows={1}
-                        disabled={!hasChatAccess || regeneratingMessageId !== null}
-                        value={input}
-                        onChange={(event) => setInput(event.target.value)}
-                        onPaste={handleComposerPaste}
-                        onKeyDown={handleComposerKeyDown}
-                        placeholder="Message Echo..."
-                        className="max-h-[180px] min-h-[44px] min-w-0 basis-full flex-1 resize-none bg-transparent px-2 py-2 text-[15px] leading-6 text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 md:basis-auto"
-                      />
-
-                      <button
-                        ref={modelSelectorButtonRef}
-                        type="button"
-                        data-model-selector-button
-                        disabled={
-                          !hasChatAccess ||
-                          regeneratingMessageId !== null ||
-                          availableModelOptions.length <= 1
-                        }
-                        onClick={(event) => {
-                          if (availableModelOptions.length <= 1) {
-                            return;
+                    <div className="relative z-10 flex flex-col gap-2 md:flex-row md:items-end">
+                      <div className="flex w-full min-w-0 items-end gap-2">
+                        <button
+                          type="button"
+                          onClick={handleOpenImagePicker}
+                          disabled={
+                            loading ||
+                            creatingConversation ||
+                            !hasChatAccess ||
+                            regeneratingMessageId !== null
                           }
-                          const anchorRect = event.currentTarget.getBoundingClientRect();
-                          setIsModelSelectorOpen((previous) => {
-                            const isOpening = !previous;
-                            setModelSelectorAnchorRect(isOpening ? anchorRect : null);
-                            return isOpening;
-                          });
-                        }}
-                        className="inline-flex h-10 min-h-10 shrink-0 items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/85 px-2 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
-                        title={
-                          availableModelOptions.length <= 1
-                            ? "Model fixed by your plan"
-                            : "Select model"
-                        }
-                      >
-                        <ModelBadge label={selectedModelOption.badgeLabel} />
-                      </button>
+                          aria-label="Upload image"
+                          title="Upload image (or paste screenshot)"
+                          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-base text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          +
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void handleStartVoiceRecording();
-                        }}
-                        disabled={
-                          loading ||
-                          creatingConversation ||
-                          !hasChatAccess ||
-                          regeneratingMessageId !== null
-                        }
-                        aria-label="Start voice recording"
-                        title="Start voice recording"
-                        className="inline-flex h-10 min-h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        <MicIcon />
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={
-                          loading ||
-                          creatingConversation ||
-                          !hasChatAccess ||
-                          regeneratingMessageId !== null ||
-                          (input.trim().length === 0 &&
-                            pendingImageAttachments.length === 0) ||
-                          voiceInputState !== "idle"
-                        }
-                        className="inline-flex h-11 min-w-[76px] items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-4 text-sm font-semibold text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.24)] transition hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {loading ? "..." : "Send"}
-                      </button>
+                        <textarea
+                          ref={composerRef}
+                          rows={1}
+                          disabled={!hasChatAccess || regeneratingMessageId !== null}
+                          value={input}
+                          onChange={(event) => setInput(event.target.value)}
+                          onPaste={handleComposerPaste}
+                          onKeyDown={handleComposerKeyDown}
+                          placeholder="Message Echo..."
+                          className="max-h-[180px] min-h-[44px] min-w-0 flex-1 resize-none bg-transparent px-2 py-2 text-[15px] leading-6 text-slate-100 placeholder:text-slate-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                        />
+                      </div>
+
+                      <div className="flex w-full min-w-0 items-center gap-2 md:w-auto md:shrink-0">
+                        <button
+                          ref={modelSelectorButtonRef}
+                          type="button"
+                          data-model-selector-button
+                          disabled={
+                            !hasChatAccess ||
+                            regeneratingMessageId !== null ||
+                            availableModelOptions.length <= 1
+                          }
+                          onClick={(event) => {
+                            if (availableModelOptions.length <= 1) {
+                              return;
+                            }
+                            const anchorRect = event.currentTarget.getBoundingClientRect();
+                            setIsModelSelectorOpen((previous) => {
+                              const isOpening = !previous;
+                              setModelSelectorAnchorRect(isOpening ? anchorRect : null);
+                              return isOpening;
+                            });
+                          }}
+                          className="inline-flex h-10 min-h-10 min-w-0 flex-1 items-center justify-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/85 px-2 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60 md:min-w-[116px] md:flex-none"
+                          title={
+                            availableModelOptions.length <= 1
+                              ? "Model fixed by your plan"
+                              : "Select model"
+                          }
+                        >
+                          <ModelBadge label={selectedModelOption.badgeLabel} />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleStartVoiceRecording();
+                          }}
+                          disabled={
+                            loading ||
+                            creatingConversation ||
+                            !hasChatAccess ||
+                            regeneratingMessageId !== null
+                          }
+                          aria-label="Start voice recording"
+                          title="Start voice recording"
+                          className="inline-flex h-10 min-h-10 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          <MicIcon />
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={
+                            loading ||
+                            creatingConversation ||
+                            !hasChatAccess ||
+                            regeneratingMessageId !== null ||
+                            (input.trim().length === 0 &&
+                              pendingImageAttachments.length === 0) ||
+                            voiceInputState !== "idle"
+                          }
+                          className="inline-flex h-11 min-h-[44px] min-w-[84px] items-center justify-center rounded-xl border border-emerald-300/45 bg-emerald-500/20 px-4 text-sm font-semibold text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.24)] transition hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {loading ? "..." : "Send"}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </form>
