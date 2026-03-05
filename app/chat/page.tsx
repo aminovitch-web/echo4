@@ -1589,8 +1589,6 @@ export default function ChatPage() {
   const [conversationToDelete, setConversationToDelete] = useState<Conversation | null>(
     null
   );
-  const [mobileConversationActionsTarget, setMobileConversationActionsTarget] =
-    useState<Conversation | null>(null);
   const [deletingConversation, setDeletingConversation] = useState(false);
   const [archivingConversationId, setArchivingConversationId] = useState<string | null>(
     null
@@ -1936,12 +1934,6 @@ export default function ChatPage() {
       setMobileSidebarDragOffset(null);
     }
   }, [isMobileSidebarDragging, mobileSidebarOpen]);
-
-  useEffect(() => {
-    if (!isMobileViewport && mobileConversationActionsTarget) {
-      setMobileConversationActionsTarget(null);
-    }
-  }, [isMobileViewport, mobileConversationActionsTarget]);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -7222,12 +7214,6 @@ export default function ChatPage() {
           data-conversation-menu-button-id={conversation.id}
           onClick={(event) => {
             event.stopPropagation();
-            if (isMobileViewport) {
-              setOpenActionsConversationId(null);
-              setActionsAnchorRect(null);
-              setMobileConversationActionsTarget(conversation);
-              return;
-            }
             const anchorRect = event.currentTarget.getBoundingClientRect();
             setOpenProjectActionsProjectId(null);
             setProjectActionsAnchorRect(null);
@@ -7255,7 +7241,7 @@ export default function ChatPage() {
         </button>
 
         <ConversationActionsMenu
-          open={!isMobileViewport && isActionsOpen}
+          open={isActionsOpen}
           anchorRect={isActionsOpen ? actionsAnchorRect : null}
           pinned={Boolean(conversation.is_pinned)}
           archiving={archivingConversationId === conversation.id}
@@ -10711,95 +10697,6 @@ export default function ChatPage() {
                 className="btn-secondary rounded-lg px-3 py-1.5 text-xs font-medium"
               >
                 Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {isMobileViewport && mobileConversationActionsTarget && (
-        <div className="fixed inset-0 z-[10088] lg:hidden">
-          <button
-            type="button"
-            aria-label="Close conversation actions"
-            onClick={() => setMobileConversationActionsTarget(null)}
-            className="absolute inset-0 bg-black/65 backdrop-blur-[2px]"
-          />
-          <div className="absolute inset-x-0 bottom-0 rounded-t-2xl border border-emerald-300/25 bg-slate-950/95 p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] shadow-[0_-20px_45px_rgba(2,6,23,0.65)]">
-            <p className="px-1 pb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-              Conversation actions
-            </p>
-            <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const target = mobileConversationActionsTarget;
-                  setMobileConversationActionsTarget(null);
-                  if (!target) {
-                    return;
-                  }
-                  handleStartRenameConversation(target);
-                }}
-                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-sm font-medium text-slate-100 transition hover:border-emerald-300/35"
-              >
-                Rename
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = mobileConversationActionsTarget;
-                  setMobileConversationActionsTarget(null);
-                  if (!target) {
-                    return;
-                  }
-                  void handleTogglePinConversation(target);
-                }}
-                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-sm font-medium text-slate-100 transition hover:border-emerald-300/35"
-              >
-                {mobileConversationActionsTarget.is_pinned ? "Unpin" : "Pin"}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = mobileConversationActionsTarget;
-                  setMobileConversationActionsTarget(null);
-                  if (!target) {
-                    return;
-                  }
-                  void handleArchiveConversation(target);
-                }}
-                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-sm font-medium text-slate-100 transition hover:border-emerald-300/35"
-              >
-                Archive
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = mobileConversationActionsTarget;
-                  setMobileConversationActionsTarget(null);
-                  if (!target || typeof window === "undefined") {
-                    return;
-                  }
-                  const shouldDelete = window.confirm(
-                    "Delete this conversation? This action cannot be undone."
-                  );
-                  if (!shouldDelete) {
-                    return;
-                  }
-                  void handleDeleteConversation(target, {
-                    restoreModalOnError: false,
-                  });
-                }}
-                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-red-300/40 bg-red-500/10 px-3 py-2 text-sm font-medium text-red-200 transition hover:bg-red-500/20"
-              >
-                Delete
-              </button>
-              <button
-                type="button"
-                onClick={() => setMobileConversationActionsTarget(null)}
-                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-sm font-medium text-slate-300 transition hover:border-slate-500"
-              >
-                Cancel
               </button>
             </div>
           </div>
