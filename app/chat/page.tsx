@@ -768,6 +768,7 @@ function FolderIndicator() {
 }
 
 type ConversationActionsMenuProps = {
+  theme: ChatTheme;
   open: boolean;
   anchorRect: DOMRect | null;
   pinned: boolean;
@@ -785,6 +786,7 @@ type ConversationActionsMenuProps = {
 };
 
 function ConversationActionsMenu({
+  theme,
   open,
   anchorRect,
   pinned,
@@ -827,6 +829,27 @@ function ConversationActionsMenu({
   const openSubmenuOnLeft =
     menuLeft + MENU_WIDTH + SUBMENU_WIDTH + VIEWPORT_PADDING > window.innerWidth;
 
+  const menuContainerClass =
+    theme === "light"
+      ? "border-slate-300 bg-white text-slate-900 shadow-[0_16px_34px_rgba(15,23,42,0.18)]"
+      : "border-slate-700/90 bg-slate-950/95 text-slate-100 shadow-[0_16px_34px_rgba(2,6,23,0.62)]";
+  const menuItemClass =
+    theme === "light"
+      ? "text-slate-800 hover:bg-slate-100"
+      : "text-slate-100 hover:bg-slate-800/80";
+  const menuMutedClass =
+    theme === "light"
+      ? "cursor-not-allowed text-slate-400 opacity-70"
+      : "cursor-not-allowed text-slate-500 opacity-70";
+  const menuDangerClass =
+    theme === "light"
+      ? "text-rose-700 hover:bg-rose-50"
+      : "text-rose-300 hover:bg-rose-500/15";
+  const activeMoveClass =
+    theme === "light"
+      ? "bg-slate-100 text-emerald-700"
+      : "bg-slate-800/80 text-emerald-200";
+
   return createPortal(
     <div
       data-conversation-menu
@@ -843,20 +866,20 @@ function ConversationActionsMenu({
       onClick={(event) => {
         event.stopPropagation();
       }}
-      className="fixed z-[10000] w-40 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[var(--shadow-card)]"
+      className={`fixed z-[10000] w-40 rounded-xl border p-1 ${menuContainerClass}`}
       style={{ top: menuTop, left: menuLeft }}
     >
       <button
         type="button"
         onClick={onRename}
-        className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-[var(--foreground)] transition hover:bg-[var(--surface-soft)]"
+        className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm transition ${menuItemClass}`}
       >
         Rename
       </button>
       <button
         type="button"
         onClick={onTogglePin}
-        className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-[var(--foreground)] transition hover:bg-[var(--surface-soft)]"
+        className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm transition ${menuItemClass}`}
       >
         {pinned ? "Unpin" : "Pin"}
       </button>
@@ -864,7 +887,7 @@ function ConversationActionsMenu({
         type="button"
         onClick={onArchive}
         disabled={archiving}
-        className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-[var(--foreground)] transition hover:bg-[var(--surface-soft)] disabled:opacity-60"
+        className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm transition disabled:opacity-60 ${menuItemClass}`}
       >
         {archiving ? "Archiving..." : "Archive"}
       </button>
@@ -890,15 +913,15 @@ function ConversationActionsMenu({
           title={!canMoveToProject ? "Unpin before moving to a project" : undefined}
           className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition ${
             canMoveToProject
-              ? "text-[var(--foreground)] hover:bg-[var(--surface-soft)]"
-              : "cursor-not-allowed text-[var(--muted)] opacity-60"
+              ? menuItemClass
+              : menuMutedClass
           }`}
         >
           <span>Move to project</span>
-          <span className="text-xs text-[var(--muted)]">{" > "}</span>
+          <span className={`text-xs ${theme === "light" ? "text-slate-500" : "text-slate-400"}`}>{" > "}</span>
         </button>
         <div
-          className={`absolute top-0 z-[10001] w-52 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[var(--shadow-card)] ${
+          className={`absolute top-0 z-[10001] w-52 rounded-xl border p-1 ${menuContainerClass} ${
             openSubmenuOnLeft ? "right-full mr-1" : "left-full ml-0"
           } ${
             moveSubmenuOpen && canMoveToProject ? "block" : "hidden"
@@ -908,22 +931,22 @@ function ConversationActionsMenu({
             type="button"
             onClick={onCreateProject}
             disabled={moving}
-            className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-[var(--foreground)] transition hover:bg-[var(--surface-soft)] disabled:opacity-60"
+            className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm transition disabled:opacity-60 ${menuItemClass}`}
           >
             New project
           </button>
-          <button
-            type="button"
-            onClick={() => onMoveToProject(null)}
-            disabled={moving}
-            className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm transition disabled:opacity-60 ${
-              projectId === null
-                ? "bg-[var(--surface-soft)] text-[var(--primary)]"
-                : "text-[var(--foreground)] hover:bg-[var(--surface-soft)]"
-            }`}
-          >
-            No project
-          </button>
+          {projectId !== null && (
+            <button
+              type="button"
+              onClick={() => onMoveToProject(null)}
+              disabled={moving}
+              className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm transition disabled:opacity-60 ${
+                projectId === null ? activeMoveClass : menuItemClass
+              }`}
+            >
+              No project
+            </button>
+          )}
           {projects.map((project) => (
             <button
               key={project.id}
@@ -932,8 +955,8 @@ function ConversationActionsMenu({
               disabled={moving}
               className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm transition disabled:opacity-60 ${
                 projectId === project.id
-                  ? "bg-[var(--surface-soft)] text-[var(--primary)]"
-                  : "text-[var(--foreground)] hover:bg-[var(--surface-soft)]"
+                  ? activeMoveClass
+                  : menuItemClass
               }`}
             >
               <span className="truncate">{project.name}</span>
@@ -950,7 +973,7 @@ function ConversationActionsMenu({
             handleDeleteAction(event);
           }
         }}
-        className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-[var(--danger-text)] transition hover:bg-[var(--danger-bg)]"
+        className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm transition ${menuDangerClass}`}
       >
         Delete
       </button>
@@ -960,6 +983,7 @@ function ConversationActionsMenu({
 }
 
 type ProjectActionsMenuProps = {
+  theme: ChatTheme;
   open: boolean;
   anchorRect: DOMRect | null;
   onRename: () => void;
@@ -967,6 +991,7 @@ type ProjectActionsMenuProps = {
 };
 
 function ProjectActionsMenu({
+  theme,
   open,
   anchorRect,
   onRename,
@@ -991,6 +1016,19 @@ function ProjectActionsMenu({
   menuTop = Math.max(VIEWPORT_PADDING, menuTop);
   menuTop = Math.min(menuTop, window.innerHeight - VIEWPORT_PADDING);
 
+  const menuContainerClass =
+    theme === "light"
+      ? "border-slate-300 bg-white text-slate-900 shadow-[0_16px_34px_rgba(15,23,42,0.18)]"
+      : "border-slate-700/90 bg-slate-950/95 text-slate-100 shadow-[0_16px_34px_rgba(2,6,23,0.62)]";
+  const menuItemClass =
+    theme === "light"
+      ? "text-slate-800 hover:bg-slate-100"
+      : "text-slate-100 hover:bg-slate-800/80";
+  const menuDangerClass =
+    theme === "light"
+      ? "text-rose-700 hover:bg-rose-50"
+      : "text-rose-300 hover:bg-rose-500/15";
+
   return createPortal(
     <div
       data-project-menu
@@ -1007,13 +1045,13 @@ function ProjectActionsMenu({
       onClick={(event) => {
         event.stopPropagation();
       }}
-      className="fixed z-[10000] w-40 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-[var(--shadow-card)]"
+      className={`fixed z-[10000] w-40 rounded-xl border p-1 ${menuContainerClass}`}
       style={{ top: menuTop, left: menuLeft }}
     >
       <button
         type="button"
         onClick={onRename}
-        className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-[var(--foreground)] transition hover:bg-[var(--surface-soft)]"
+        className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm transition ${menuItemClass}`}
       >
         Rename
       </button>
@@ -1028,7 +1066,7 @@ function ProjectActionsMenu({
             handleDeleteAction(event);
           }
         }}
-        className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-[var(--danger-text)] transition hover:bg-[var(--danger-bg)]"
+        className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm transition ${menuDangerClass}`}
       >
         Delete
       </button>
@@ -7245,6 +7283,7 @@ export default function ChatPage() {
         </button>
 
         <ConversationActionsMenu
+          theme={chatTheme}
           open={isActionsOpen}
           anchorRect={isActionsOpen ? actionsAnchorRect : null}
           pinned={Boolean(conversation.is_pinned)}
@@ -7609,6 +7648,7 @@ export default function ChatPage() {
                   )}
 
                   <ProjectActionsMenu
+                    theme={chatTheme}
                     open={isProjectActionsOpen}
                     anchorRect={isProjectActionsOpen ? projectActionsAnchorRect : null}
                     onRename={() => handleStartRenameProject(project)}
