@@ -1038,7 +1038,7 @@ const ACTIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "past_due"])
 const CUSTOM_INSTRUCTIONS_MAX_CHARS = 4_000;
 const MEMORY_PROFILE_TEXT_MAX_CHARS = 1_800;
 const MOBILE_SIDEBAR_BREAKPOINT = 1024;
-const MOBILE_SWIPE_EDGE_PX = 56;
+const MOBILE_SWIPE_SAFE_EDGE_PX = 28;
 const MOBILE_SWIPE_OPEN_PX = 52;
 const MOBILE_SWIPE_CLOSE_PX = 44;
 const MOBILE_SWIPE_MAX_DURATION_MS = 850;
@@ -1872,6 +1872,15 @@ export default function ChatPage() {
       }
 
       const touch = event.touches[0];
+      const startsFromBrowserEdge =
+        touch.clientX <= MOBILE_SWIPE_SAFE_EDGE_PX ||
+        touch.clientX >= window.innerWidth - MOBILE_SWIPE_SAFE_EDGE_PX;
+      if (startsFromBrowserEdge) {
+        // Let browser/system edge gestures run without conflict.
+        resetMobileSwipeGesture();
+        return;
+      }
+
       mobileSwipeGestureRef.current = {
         startX: touch.clientX,
         startY: touch.clientY,
@@ -1902,9 +1911,9 @@ export default function ChatPage() {
       const horizontalDistance = Math.abs(deltaX);
       const verticalDistance = Math.abs(deltaY);
 
-      const startedFromLeftEdge = gesture.startX <= MOBILE_SWIPE_EDGE_PX;
-      const startedFromRightEdge =
-        gesture.startX >= gesture.viewportWidth - MOBILE_SWIPE_EDGE_PX;
+      const startedAwayFromEdges =
+        gesture.startX > MOBILE_SWIPE_SAFE_EDGE_PX &&
+        gesture.startX < gesture.viewportWidth - MOBILE_SWIPE_SAFE_EDGE_PX;
       const isHorizontalGesture =
         horizontalDistance >= MOBILE_SWIPE_OPEN_PX && horizontalDistance > verticalDistance * 1.2;
       const isQuickEnough = gestureDurationMs <= MOBILE_SWIPE_MAX_DURATION_MS;
@@ -1915,10 +1924,10 @@ export default function ChatPage() {
       }
 
       if (!mobileSidebarOpen) {
-        const openFromLeftEdge = startedFromLeftEdge && deltaX > MOBILE_SWIPE_OPEN_PX;
-        const openFromRightEdge = startedFromRightEdge && deltaX < -MOBILE_SWIPE_OPEN_PX;
+        const openFromCenterRightSwipe = startedAwayFromEdges && deltaX > MOBILE_SWIPE_OPEN_PX;
+        const openFromCenterLeftSwipe = startedAwayFromEdges && deltaX < -MOBILE_SWIPE_OPEN_PX;
 
-        if (openFromLeftEdge || openFromRightEdge) {
+        if (openFromCenterRightSwipe || openFromCenterLeftSwipe) {
           setIsSidebarCollapsed(false);
           setMobileSidebarOpen(true);
         }
