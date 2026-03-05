@@ -121,6 +121,9 @@ type MobileSwipeGesture = {
   startY: number;
   startedAt: number;
   viewportWidth: number;
+  mode: "open" | "close";
+  intentLocked: boolean;
+  horizontalIntent: boolean;
 };
 
 type ChatStreamEvent =
@@ -1038,10 +1041,13 @@ const ACTIVE_SUBSCRIPTION_STATUSES = new Set(["active", "trialing", "past_due"])
 const CUSTOM_INSTRUCTIONS_MAX_CHARS = 4_000;
 const MEMORY_PROFILE_TEXT_MAX_CHARS = 1_800;
 const MOBILE_SIDEBAR_BREAKPOINT = 1024;
-const MOBILE_SWIPE_SAFE_EDGE_PX = 28;
+const MOBILE_SWIPE_SAFE_EDGE_PX = 12;
+const MOBILE_SWIPE_OPEN_ZONE_PX = 80;
 const MOBILE_SWIPE_OPEN_PX = 52;
 const MOBILE_SWIPE_CLOSE_PX = 44;
 const MOBILE_SWIPE_MAX_DURATION_MS = 850;
+const MOBILE_SIDEBAR_MAX_WIDTH_PX = 320;
+const MOBILE_SIDEBAR_MARGIN_PX = 8;
 const SETTINGS_TAB_OPTIONS: SettingsTabOption[] = [
   { id: "general", label: "General" },
   { id: "ai_behavior", label: "AI Behavior" },
@@ -1480,6 +1486,9 @@ export default function ChatPage() {
   );
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [mobileViewportWidth, setMobileViewportWidth] = useState(0);
+  const [mobileSidebarDragOffset, setMobileSidebarDragOffset] = useState<number | null>(null);
+  const [isMobileSidebarDragging, setIsMobileSidebarDragging] = useState(false);
   const [openActionsConversationId, setOpenActionsConversationId] = useState<
     string | null
   >(null);
@@ -1824,9 +1833,62 @@ export default function ChatPage() {
     return { top, left };
   }, [accountDropdownAnchorRect, isAccountDropdownOpen]);
   const sidebarExpanded = !isSidebarCollapsed;
+  const isMobileViewport =
+    mobileViewportWidth > 0 && mobileViewportWidth < MOBILE_SIDEBAR_BREAKPOINT;
+  const mobileSidebarWidth = useMemo(() => {
+    if (!isMobileViewport) {
+      return MOBILE_SIDEBAR_MAX_WIDTH_PX;
+    }
+
+    const maxUsableWidth = Math.max(
+      180,
+      mobileViewportWidth - MOBILE_SIDEBAR_MARGIN_PX * 2
+    );
+    return Math.min(MOBILE_SIDEBAR_MAX_WIDTH_PX, maxUsableWidth);
+  }, [isMobileViewport, mobileViewportWidth]);
+  const mobileSidebarOffset = useMemo(() => {
+    if (!isMobileViewport) {
+      return 0;
+    }
+    if (typeof mobileSidebarDragOffset === "number") {
+      return Math.min(Math.max(mobileSidebarDragOffset, 0), mobileSidebarWidth);
+    }
+    return mobileSidebarOpen ? mobileSidebarWidth : 0;
+  }, [isMobileViewport, mobileSidebarDragOffset, mobileSidebarOpen, mobileSidebarWidth]);
+  const mobileSidebarProgress =
+    isMobileViewport && mobileSidebarWidth > 0
+      ? Math.min(Math.max(mobileSidebarOffset / mobileSidebarWidth, 0), 1)
+      : 0;
 
   useEffect(() => {
-    if (typeof window === "undefined" || !mobileSidebarOpen) {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    const syncViewportWidth = () => {
+      setMobileViewportWidth(window.innerWidth);
+    };
+
+    syncViewportWidth();
+    window.addEventListener("resize", syncViewportWidth);
+    return () => {
+      window.removeEventListener("resize", syncViewportWidth);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isMobileSidebarDragging) {
+      setMobileSidebarDragOffset(null);
+    }
+  }, [isMobileSidebarDragging, mobileSidebarOpen]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    const shouldLockBodyScroll = mobileSidebarOpen || mobileSidebarProgress > 0.01;
+    if (!shouldLockBodyScroll) {
       return;
     }
 
@@ -1842,10 +1904,12 @@ export default function ChatPage() {
       window.removeEventListener("resize", syncOverflow);
       document.body.style.overflow = previousOverflow;
     };
-  }, [mobileSidebarOpen]);
+  }, [mobileSidebarOpen, mobileSidebarProgress]);
 
   const resetMobileSwipeGesture = useCallback(() => {
     mobileSwipeGestureRef.current = null;
+    setIsMobileSidebarDragging(false);
+    setMobileSidebarDragOffset(null);
   }, []);
 
   const isTouchTargetInteractive = useCallback((target: EventTarget | null) => {
@@ -1862,7 +1926,7 @@ export default function ChatPage() {
 
   const handleMainAreaTouchStart = useCallback(
     (event: TouchEvent<HTMLDivElement>) => {
-      if (typeof window === "undefined" || window.innerWidth >= MOBILE_SIDEBAR_BREAKPOINT) {
+      if (!isMobileViewport) {
         return;
       }
 
@@ -1872,11 +1936,16 @@ export default function ChatPage() {
       }
 
       const touch = event.touches[0];
-      const startsFromBrowserEdge =
-        touch.clientX <= MOBILE_SWIPE_SAFE_EDGE_PX ||
-        touch.clientX >= window.innerWidth - MOBILE_SWIPE_SAFE_EDGE_PX;
-      if (startsFromBrowserEdge) {
-        // Let browser/system edge gestures run without conflict.
+      if (!mobileSidebarOpen) {
+        const canOpenFromZone =
+          touch.clientX >= MOBILE_SWIPE_SAFE_EDGE_PX &&
+          touch.clientX <= MOBILE_SWIPE_OPEN_ZONE_PX;
+        if (!canOpenFromZone) {
+          resetMobileSwipeGesture();
+          return;
+        }
+      } else if (touch.clientX <= MOBILE_SWIPE_SAFE_EDGE_PX) {
+        // Keep browser edge gesture priority when drawer is already open.
         resetMobileSwipeGesture();
         return;
       }
@@ -1885,15 +1954,80 @@ export default function ChatPage() {
         startX: touch.clientX,
         startY: touch.clientY,
         startedAt: Date.now(),
-        viewportWidth: window.innerWidth,
+        viewportWidth: mobileViewportWidth,
+        mode: mobileSidebarOpen ? "close" : "open",
+        intentLocked: false,
+        horizontalIntent: false,
       };
+      setMobileSidebarDragOffset(mobileSidebarOpen ? mobileSidebarWidth : 0);
+      setIsMobileSidebarDragging(false);
     },
-    [isTouchTargetInteractive, resetMobileSwipeGesture]
+    [
+      isMobileViewport,
+      isTouchTargetInteractive,
+      mobileSidebarOpen,
+      mobileSidebarWidth,
+      mobileViewportWidth,
+      resetMobileSwipeGesture,
+    ]
+  );
+
+  const handleMainAreaTouchMove = useCallback(
+    (event: TouchEvent<HTMLDivElement>) => {
+      if (!isMobileViewport) {
+        return;
+      }
+
+      const gesture = mobileSwipeGestureRef.current;
+      if (!gesture || event.touches.length === 0) {
+        return;
+      }
+
+      const touch = event.touches[0];
+      const deltaX = touch.clientX - gesture.startX;
+      const deltaY = touch.clientY - gesture.startY;
+      const horizontalDistance = Math.abs(deltaX);
+      const verticalDistance = Math.abs(deltaY);
+
+      if (!gesture.intentLocked) {
+        if (horizontalDistance < 8 && verticalDistance < 8) {
+          return;
+        }
+
+        gesture.intentLocked = true;
+        gesture.horizontalIntent = horizontalDistance > verticalDistance * 1.15;
+
+        if (!gesture.horizontalIntent) {
+          resetMobileSwipeGesture();
+          return;
+        }
+      }
+
+      if (!gesture.horizontalIntent) {
+        return;
+      }
+
+      event.preventDefault();
+      setIsMobileSidebarDragging(true);
+
+      if (gesture.mode === "open") {
+        const nextOffset = Math.min(Math.max(deltaX, 0), mobileSidebarWidth);
+        setMobileSidebarDragOffset(nextOffset);
+        return;
+      }
+
+      const nextOffset = Math.min(
+        Math.max(mobileSidebarWidth + deltaX, 0),
+        mobileSidebarWidth
+      );
+      setMobileSidebarDragOffset(nextOffset);
+    },
+    [isMobileViewport, mobileSidebarWidth, resetMobileSwipeGesture]
   );
 
   const handleMainAreaTouchEnd = useCallback(
     (event: TouchEvent<HTMLDivElement>) => {
-      if (typeof window === "undefined" || window.innerWidth >= MOBILE_SIDEBAR_BREAKPOINT) {
+      if (!isMobileViewport) {
         resetMobileSwipeGesture();
         return;
       }
@@ -1910,38 +2044,40 @@ export default function ChatPage() {
       const gestureDurationMs = Date.now() - gesture.startedAt;
       const horizontalDistance = Math.abs(deltaX);
       const verticalDistance = Math.abs(deltaY);
-
-      const startedAwayFromEdges =
-        gesture.startX > MOBILE_SWIPE_SAFE_EDGE_PX &&
-        gesture.startX < gesture.viewportWidth - MOBILE_SWIPE_SAFE_EDGE_PX;
-      const isHorizontalGesture =
-        horizontalDistance >= MOBILE_SWIPE_OPEN_PX && horizontalDistance > verticalDistance * 1.2;
       const isQuickEnough = gestureDurationMs <= MOBILE_SWIPE_MAX_DURATION_MS;
 
-      if (!isHorizontalGesture || !isQuickEnough) {
+      if (!gesture.horizontalIntent || horizontalDistance <= verticalDistance) {
         resetMobileSwipeGesture();
         return;
       }
 
-      if (!mobileSidebarOpen) {
-        const openFromCenterRightSwipe = startedAwayFromEdges && deltaX > MOBILE_SWIPE_OPEN_PX;
-        const openFromCenterLeftSwipe = startedAwayFromEdges && deltaX < -MOBILE_SWIPE_OPEN_PX;
+      const draggedOffset =
+        gesture.mode === "open"
+          ? Math.min(Math.max(deltaX, 0), mobileSidebarWidth)
+          : Math.min(Math.max(mobileSidebarWidth + deltaX, 0), mobileSidebarWidth);
 
-        if (openFromCenterRightSwipe || openFromCenterLeftSwipe) {
+      if (gesture.mode === "open") {
+        const shouldOpen =
+          draggedOffset >= mobileSidebarWidth * 0.42 ||
+          (isQuickEnough && deltaX >= MOBILE_SWIPE_OPEN_PX);
+
+        if (shouldOpen) {
           setIsSidebarCollapsed(false);
-          setMobileSidebarOpen(true);
         }
+        setMobileSidebarOpen(shouldOpen);
         resetMobileSwipeGesture();
         return;
       }
 
-      if (deltaX < -MOBILE_SWIPE_CLOSE_PX) {
-        setMobileSidebarOpen(false);
-      }
+      const shouldClose =
+        draggedOffset <= mobileSidebarWidth * 0.58 ||
+        (isQuickEnough && deltaX <= -MOBILE_SWIPE_CLOSE_PX);
+
+      setMobileSidebarOpen(!shouldClose);
 
       resetMobileSwipeGesture();
     },
-    [mobileSidebarOpen, resetMobileSwipeGesture]
+    [isMobileViewport, mobileSidebarWidth, resetMobileSwipeGesture]
   );
 
   const conversationsByProjectId = useMemo(() => {
@@ -7168,12 +7304,17 @@ export default function ChatPage() {
         </div>
       )}
 
-      <section className="relative flex h-[100dvh] w-full overflow-x-hidden overflow-y-hidden bg-[var(--chat-bg-soft)]">
+      <section className="relative flex h-[100svh] w-full overflow-x-hidden overflow-y-hidden bg-[var(--chat-bg-soft)] lg:h-[100dvh]">
         <div
           className={`fixed inset-0 z-20 bg-black/60 transition lg:hidden ${
-            mobileSidebarOpen ? "opacity-100" : "pointer-events-none opacity-0"
+            mobileSidebarProgress > 0.01 ? "opacity-100" : "pointer-events-none opacity-0"
           }`}
-          onClick={() => setMobileSidebarOpen(false)}
+          onClick={() => {
+            setIsMobileSidebarDragging(false);
+            setMobileSidebarDragOffset(null);
+            setMobileSidebarOpen(false);
+          }}
+          style={{ opacity: mobileSidebarProgress * 0.68 }}
         />
 
         <aside
@@ -7182,6 +7323,17 @@ export default function ChatPage() {
           } ${sidebarExpanded ? "w-[min(19rem,calc(100vw-0.5rem))] sm:w-[min(20rem,calc(100vw-0.75rem))] lg:w-80" : "w-14 lg:w-16"} ${
             sidebarExpanded ? "opacity-100" : "opacity-95"
           }`}
+          style={
+            isMobileViewport
+              ? {
+                  width: `${mobileSidebarWidth}px`,
+                  transform: `translate3d(${mobileSidebarOffset - mobileSidebarWidth}px, 0, 0)`,
+                  transition: isMobileSidebarDragging
+                    ? "none"
+                    : "transform 240ms cubic-bezier(0.22, 1, 0.36, 1)",
+                }
+              : undefined
+          }
         >
           <div className="border-b border-emerald-500/15 p-3">
             <div
@@ -7209,7 +7361,11 @@ export default function ChatPage() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setMobileSidebarOpen(false)}
+                  onClick={() => {
+                    setIsMobileSidebarDragging(false);
+                    setMobileSidebarDragOffset(null);
+                    setMobileSidebarOpen(false);
+                  }}
                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700/70 bg-slate-900/65 text-slate-300 transition hover:border-emerald-300/35 hover:text-emerald-100 lg:hidden"
                   title="Close sidebar"
                   aria-label="Close sidebar"
@@ -7231,6 +7387,8 @@ export default function ChatPage() {
             <button
               type="button"
               onClick={() => {
+                setIsMobileSidebarDragging(false);
+                setMobileSidebarDragOffset(null);
                 setMobileSidebarOpen(false);
                 void handleNewChat();
               }}
@@ -7579,10 +7737,23 @@ export default function ChatPage() {
         </aside>
 
         <div
-          className="relative flex min-w-0 flex-1 flex-col bg-[var(--chat-bg-soft)]"
+          className="relative flex min-w-0 flex-1 flex-col bg-[var(--chat-bg-soft)] lg:transform-none"
           onTouchStart={handleMainAreaTouchStart}
+          onTouchMove={handleMainAreaTouchMove}
           onTouchEnd={handleMainAreaTouchEnd}
           onTouchCancel={resetMobileSwipeGesture}
+          style={
+            isMobileViewport
+              ? {
+                  transform: `translate3d(${mobileSidebarOffset}px, 0, 0)`,
+                  transition: isMobileSidebarDragging
+                    ? "none"
+                    : "transform 240ms cubic-bezier(0.22, 1, 0.36, 1)",
+                  willChange: "transform",
+                  touchAction: "pan-y",
+                }
+              : undefined
+          }
         >
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_35%,rgba(16,185,129,0.12)_0%,rgba(16,185,129,0.04)_40%,transparent_76%)] opacity-60" />
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_72%_84%,rgba(20,184,166,0.1),transparent_42%)]" />
@@ -7920,7 +8091,17 @@ export default function ChatPage() {
             </div>
           </div>
 
-          <div className="sticky inset-x-0 bottom-0 z-20 px-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pt-4 sm:px-4 sm:pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sm:pt-6 md:px-8 md:pb-8 md:pt-10 lg:absolute lg:inset-x-0 lg:bottom-0">
+          <div
+            className="sticky inset-x-0 bottom-0 z-20 px-2 pb-[calc(env(safe-area-inset-bottom)+0.85rem)] pt-4 sm:px-4 sm:pb-[calc(env(safe-area-inset-bottom)+1rem)] sm:pt-6 md:px-8 md:pb-8 md:pt-10 lg:absolute lg:inset-x-0 lg:bottom-0"
+            style={
+              isMobileViewport
+                ? {
+                    paddingBottom:
+                      "max(calc(env(safe-area-inset-bottom) + 0.95rem), 1rem)",
+                  }
+                : undefined
+            }
+          >
             <div className="mx-auto w-full max-w-[980px]">
               {error && (
                 <p className="mb-3 rounded-xl border border-red-400/35 bg-red-500/10 px-3 py-2 text-sm text-red-200">
@@ -8132,11 +8313,13 @@ export default function ChatPage() {
       <button
         type="button"
         onClick={() => {
+          setIsMobileSidebarDragging(false);
+          setMobileSidebarDragOffset(null);
           setIsSidebarCollapsed(false);
           setMobileSidebarOpen(true);
         }}
         className={`fixed left-3 top-3 z-[10064] inline-flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-400/35 bg-slate-950/85 text-emerald-100 transition hover:border-emerald-300/60 sm:left-4 sm:top-4 lg:hidden ${
-          mobileSidebarOpen ? "pointer-events-none opacity-0" : "opacity-100"
+          mobileSidebarProgress > 0.01 ? "pointer-events-none opacity-0" : "opacity-100"
         }`}
         title="Open sidebar"
         aria-label="Open sidebar"
