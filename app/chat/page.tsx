@@ -7304,7 +7304,7 @@ export default function ChatPage() {
         </div>
       )}
 
-      <section className="relative flex h-[100svh] w-full overflow-x-hidden overflow-y-hidden bg-[var(--chat-bg-soft)] lg:h-[100dvh]">
+      <section className="relative flex h-[100dvh] min-h-[100dvh] w-full overflow-x-hidden overflow-y-hidden bg-[var(--chat-bg-soft)]">
         <div
           className={`fixed inset-0 z-20 bg-black/60 transition lg:hidden ${
             mobileSidebarProgress > 0.01 ? "opacity-100" : "pointer-events-none opacity-0"
