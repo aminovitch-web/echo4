@@ -801,10 +801,24 @@ function ConversationActionsMenu({
   onDelete,
 }: ConversationActionsMenuProps) {
   const [moveSubmenuOpen, setMoveSubmenuOpen] = useState(false);
+  const handledDeletePressRef = useRef(false);
 
   if (!open || !anchorRect || typeof window === "undefined") {
     return null;
   }
+
+  const triggerDelete = (event?: { preventDefault?: () => void; stopPropagation?: () => void }) => {
+    event?.preventDefault?.();
+    event?.stopPropagation?.();
+    if (handledDeletePressRef.current) {
+      return;
+    }
+    handledDeletePressRef.current = true;
+    onDelete();
+    window.setTimeout(() => {
+      handledDeletePressRef.current = false;
+    }, 0);
+  };
 
   const MENU_WIDTH = 160;
   const SUBMENU_WIDTH = 208;
@@ -928,11 +942,9 @@ function ConversationActionsMenu({
       </div>
       <button
         type="button"
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          onDelete();
-        }}
+        onPointerDown={triggerDelete}
+        onTouchStart={triggerDelete}
+        onClick={triggerDelete}
         className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-[var(--danger-text)] transition hover:bg-[var(--danger-bg)]"
       >
         Delete
@@ -955,9 +967,24 @@ function ProjectActionsMenu({
   onRename,
   onDelete,
 }: ProjectActionsMenuProps) {
+  const handledDeletePressRef = useRef(false);
+
   if (!open || !anchorRect || typeof window === "undefined") {
     return null;
   }
+
+  const triggerDelete = (event?: { preventDefault?: () => void; stopPropagation?: () => void }) => {
+    event?.preventDefault?.();
+    event?.stopPropagation?.();
+    if (handledDeletePressRef.current) {
+      return;
+    }
+    handledDeletePressRef.current = true;
+    onDelete();
+    window.setTimeout(() => {
+      handledDeletePressRef.current = false;
+    }, 0);
+  };
 
   const MENU_WIDTH = 160;
   const VIEWPORT_PADDING = 8;
@@ -984,7 +1011,9 @@ function ProjectActionsMenu({
       </button>
       <button
         type="button"
-        onClick={onDelete}
+        onPointerDown={triggerDelete}
+        onTouchStart={triggerDelete}
+        onClick={triggerDelete}
         className="flex w-full items-center rounded-lg px-3 py-2 text-left text-sm text-[var(--danger-text)] transition hover:bg-[var(--danger-bg)]"
       >
         Delete
