@@ -1633,6 +1633,7 @@ export default function ChatPage() {
   const modelSelectorMenuRef = useRef<HTMLDivElement | null>(null);
   const accountDropdownButtonRef = useRef<HTMLButtonElement | null>(null);
   const accountDropdownMenuRef = useRef<HTMLDivElement | null>(null);
+  const actionsAnchorButtonRef = useRef<HTMLButtonElement | null>(null);
   const mobileSwipeGestureRef = useRef<MobileSwipeGesture | null>(null);
 
   const selectedModelOption = useMemo(
@@ -3756,6 +3757,7 @@ export default function ChatPage() {
       }
 
       setOpenActionsConversationId(null);
+      actionsAnchorButtonRef.current = null;
       setActionsAnchorRect(null);
       setOpenProjectActionsProjectId(null);
       setProjectActionsAnchorRect(null);
@@ -3784,11 +3786,10 @@ export default function ChatPage() {
     }
 
     const updateAnchor = () => {
-      const anchorButton = document.querySelector<HTMLElement>(
-        `[data-conversation-menu-button-id="${openActionsConversationId}"]`
-      );
+      const anchorButton = actionsAnchorButtonRef.current;
 
-      if (!anchorButton) {
+      if (!anchorButton || !anchorButton.isConnected) {
+        actionsAnchorButtonRef.current = null;
         setOpenActionsConversationId(null);
         setActionsAnchorRect(null);
         return;
@@ -7214,16 +7215,19 @@ export default function ChatPage() {
           data-conversation-menu-button-id={conversation.id}
           onClick={(event) => {
             event.stopPropagation();
-            const anchorRect = event.currentTarget.getBoundingClientRect();
+            const anchorButton = event.currentTarget;
+            const anchorRect = anchorButton.getBoundingClientRect();
             setOpenProjectActionsProjectId(null);
             setProjectActionsAnchorRect(null);
             setOpenActionsConversationId((previous) => {
               const isClosing = previous === conversation.id;
               if (isClosing) {
+                actionsAnchorButtonRef.current = null;
                 setActionsAnchorRect(null);
                 return null;
               }
 
+              actionsAnchorButtonRef.current = anchorButton;
               setActionsAnchorRect(anchorRect);
               return conversation.id;
             });
@@ -7479,28 +7483,29 @@ export default function ChatPage() {
           <div className="flex-1 overflow-y-auto p-2">
             {sidebarExpanded && (
               <>
-                <div className="space-y-3 lg:hidden">
-                  <div className="px-2 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                    Conversation history
+                {isMobileViewport ? (
+                  <div className="space-y-3">
+                    <div className="px-2 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                      Conversation history
+                    </div>
+                    {pinnedConversations.length > 0 && (
+                      <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                        Pinned
+                      </div>
+                    )}
+                    {pinnedConversations.map((conversation) => renderConversationItem(conversation))}
+                    {regularConversations.length > 0 && (
+                      <div className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                        Recent
+                      </div>
+                    )}
+                    {regularConversations.map((conversation) => renderConversationItem(conversation))}
+                    {pinnedConversations.length === 0 && regularConversations.length === 0 && (
+                      <p className="px-2 py-3 text-sm text-slate-500">No conversations yet.</p>
+                    )}
                   </div>
-                  {pinnedConversations.length > 0 && (
-                    <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
-                      Pinned
-                    </div>
-                  )}
-                  {pinnedConversations.map((conversation) => renderConversationItem(conversation))}
-                  {regularConversations.length > 0 && (
-                    <div className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
-                      Recent
-                    </div>
-                  )}
-                  {regularConversations.map((conversation) => renderConversationItem(conversation))}
-                  {pinnedConversations.length === 0 && regularConversations.length === 0 && (
-                    <p className="px-2 py-3 text-sm text-slate-500">No conversations yet.</p>
-                  )}
-                </div>
-
-                <div className="hidden lg:block">
+                ) : (
+                  <div>
                 {projects.length === 0 &&
                   pinnedConversations.length === 0 &&
                   regularConversations.length === 0 && (
@@ -7649,7 +7654,8 @@ export default function ChatPage() {
                 )}
 
                 {regularConversations.map((conversation) => renderConversationItem(conversation))}
-                </div>
+                  </div>
+                )}
 
               </>
             )}
