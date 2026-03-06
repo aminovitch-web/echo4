@@ -1667,6 +1667,7 @@ export default function ChatPage() {
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const creditsRef = useRef<number | null>(null);
   const skipInitialLoadConversationIdRef = useRef<string | null>(null);
+  const isNewChatDraftRef = useRef(false);
   const modelSelectorButtonRef = useRef<HTMLButtonElement | null>(null);
   const modelSelectorMenuRef = useRef<HTMLDivElement | null>(null);
   const accountDropdownButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -2987,15 +2988,15 @@ export default function ChatPage() {
     setConversations(nextConversations);
 
     setCurrentConversationId((previousId) => {
+      if (isNewChatDraftRef.current) {
+        return null;
+      }
       if (previousId) {
         return previousId;
       }
-      if (isNewChatDraft) {
-        return null;
-      }
       return nextConversations[0]?.id ?? null;
     });
-  }, [isNewChatDraft]);
+  }, []);
 
   const loadArchivedConversations = useCallback(async () => {
     const {
@@ -4136,7 +4137,15 @@ export default function ChatPage() {
   ]);
 
   useEffect(() => {
+    isNewChatDraftRef.current = isNewChatDraft;
+  }, [isNewChatDraft]);
+
+  useEffect(() => {
     if (!isAuthenticated) {
+      return;
+    }
+
+    if (isNewChatDraft) {
       return;
     }
 
@@ -4149,7 +4158,7 @@ export default function ChatPage() {
     }
 
     void loadMessages(currentConversationId);
-  }, [currentConversationId, isAuthenticated, loadMessages]);
+  }, [currentConversationId, isAuthenticated, isNewChatDraft, loadMessages]);
 
   useEffect(() => {
     setCopiedConversation(false);
@@ -4182,10 +4191,14 @@ export default function ChatPage() {
       return;
     }
 
-    if (!currentConversationId) {
-      if (isNewChatDraft) {
-        return;
+    if (isNewChatDraft) {
+      if (currentConversationId !== null) {
+        setCurrentConversationId(null);
       }
+      return;
+    }
+
+    if (!currentConversationId) {
       let storedId: string | null = null;
       try {
         if (typeof window !== "undefined") {
