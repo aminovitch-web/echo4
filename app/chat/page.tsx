@@ -1575,6 +1575,7 @@ export default function ChatPage() {
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(
     null
   );
+  const [isNewChatDraft, setIsNewChatDraft] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [mobileViewportWidth, setMobileViewportWidth] = useState(0);
@@ -2916,6 +2917,7 @@ export default function ChatPage() {
       setConversations([]);
       setMessages([]);
       setCurrentConversationId(null);
+      setIsNewChatDraft(false);
       return;
     }
 
@@ -2988,9 +2990,12 @@ export default function ChatPage() {
       if (previousId) {
         return previousId;
       }
+      if (isNewChatDraft) {
+        return null;
+      }
       return nextConversations[0]?.id ?? null;
     });
-  }, []);
+  }, [isNewChatDraft]);
 
   const loadArchivedConversations = useCallback(async () => {
     const {
@@ -3112,6 +3117,7 @@ export default function ChatPage() {
 
   const ensureConversationForOutgoingMessage = useCallback(async (userId: string) => {
     if (currentConversationId) {
+      setIsNewChatDraft(false);
       return { id: currentConversationId, created: false };
     }
 
@@ -3139,6 +3145,7 @@ export default function ChatPage() {
       ])
     );
     skipInitialLoadConversationIdRef.current = newConversation.id;
+    setIsNewChatDraft(false);
     setCurrentConversationId(newConversation.id);
     setMobileSidebarOpen(false);
     return { id: newConversation.id, created: true };
@@ -4176,6 +4183,9 @@ export default function ChatPage() {
     }
 
     if (!currentConversationId) {
+      if (isNewChatDraft) {
+        return;
+      }
       let storedId: string | null = null;
       try {
         if (typeof window !== "undefined") {
@@ -4198,7 +4208,7 @@ export default function ChatPage() {
     if (!existsInChat) {
       setCurrentConversationId(conversations[0]?.id ?? null);
     }
-  }, [conversations, currentConversationId, isAuthenticated]);
+  }, [conversations, currentConversationId, isAuthenticated, isNewChatDraft]);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -4323,6 +4333,7 @@ export default function ChatPage() {
   }, [credits]);
 
   const handleSelectConversation = (conversationId: string) => {
+    setIsNewChatDraft(false);
     setCurrentConversationId(conversationId);
     setMobileSidebarOpen(false);
     closeAccountDropdown();
@@ -4729,6 +4740,7 @@ export default function ChatPage() {
     setCreatingConversation(true);
     setError("");
     try {
+      setIsNewChatDraft(true);
       setCurrentConversationId(null);
       setMessages([]);
       setEditingMessageId(null);
@@ -7161,6 +7173,7 @@ export default function ChatPage() {
             setCurrentConversationId((previousId) =>
               previousId === ensuredConversationForRequest?.id ? null : previousId
             );
+            setIsNewChatDraft(true);
           }
         } catch {
           // Best-effort cleanup only.
