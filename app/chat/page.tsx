@@ -1654,7 +1654,6 @@ export default function ChatPage() {
   const [isDeleteAccountModalOpen, setIsDeleteAccountModalOpen] = useState(false);
   const [deleteAccountConfirmText, setDeleteAccountConfirmText] = useState("");
   const [deletingAccount, setDeletingAccount] = useState(false);
-  const creatingConversationRef = useRef(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const recordedChunksRef = useRef<BlobPart[]>([]);
@@ -2937,9 +2936,52 @@ export default function ChatPage() {
       return;
     }
 
-    const nextConversations = sortConversations(
+    const normalizedConversations = sortConversations(
       (((data as Partial<Conversation>[] | null) ?? []).map(normalizeConversation) ?? [])
     );
+    let filteredConversations = normalizedConversations;
+
+    const emptyNewChatCandidates = normalizedConversations
+      .filter(
+        (conversation) =>
+          conversation.title.trim().toLowerCase() === "new chat" && conversation.id.length > 0
+      )
+      .map((conversation) => conversation.id);
+
+    if (emptyNewChatCandidates.length > 0) {
+      const { data: messagesData, error: messagesLookupError } = await supabase
+        .from("messages")
+        .select("conversation_id")
+        .eq("user_id", session.user.id)
+        .in("conversation_id", emptyNewChatCandidates);
+
+      if (!messagesLookupError) {
+        const conversationIdsWithMessages = new Set(
+          (((messagesData as Array<{ conversation_id?: string | null }> | null) ?? [])
+            .map((row) => (typeof row.conversation_id === "string" ? row.conversation_id : ""))
+            .filter((conversationId) => conversationId.length > 0))
+        );
+
+        const emptyPlaceholderIds = emptyNewChatCandidates.filter(
+          (conversationId) => !conversationIdsWithMessages.has(conversationId)
+        );
+
+        if (emptyPlaceholderIds.length > 0) {
+          filteredConversations = normalizedConversations.filter(
+            (conversation) => !emptyPlaceholderIds.includes(conversation.id)
+          );
+
+          // Best-effort cleanup of legacy empty placeholders.
+          void supabase
+            .from("conversations")
+            .delete()
+            .eq("user_id", session.user.id)
+            .in("id", emptyPlaceholderIds);
+        }
+      }
+    }
+
+    const nextConversations = filteredConversations;
     setConversations(nextConversations);
 
     setCurrentConversationId((previousId) => {
@@ -3070,7 +3112,7 @@ export default function ChatPage() {
 
   const ensureConversationForOutgoingMessage = useCallback(async (userId: string) => {
     if (currentConversationId) {
-      return currentConversationId;
+      return { id: currentConversationId, created: false };
     }
 
     const { data, error: createError } = await supabase
@@ -3099,7 +3141,7 @@ export default function ChatPage() {
     skipInitialLoadConversationIdRef.current = newConversation.id;
     setCurrentConversationId(newConversation.id);
     setMobileSidebarOpen(false);
-    return newConversation.id;
+    return { id: newConversation.id, created: true };
   }, [currentConversationId]);
 
   const revokePendingImagePreviewUrls = useCallback(
@@ -4680,78 +4722,14 @@ export default function ChatPage() {
   };
 
   const handleNewChat = async () => {
-    if (creatingConversationRef.current) {
+    if (creatingConversation) {
       return;
     }
 
-    creatingConversationRef.current = true;
     setCreatingConversation(true);
     setError("");
-
     try {
-      const {
-        data: { session },
-        error: sessionError,
-      } = await supabase.auth.getSession();
-
-      if (sessionError) {
-        throw new Error(sessionError.message);
-      }
-
-      if (!session) {
-        throw new Error("You must be logged in to create a conversation.");
-      }
-
-      if (currentConversationId) {
-        const { count, error: countError } = await supabase
-          .from("messages")
-          .select("id", { count: "exact", head: true })
-          .eq("conversation_id", currentConversationId)
-          .eq("user_id", session.user.id);
-
-        if (countError) {
-          throw new Error(countError.message);
-        }
-
-        if ((count ?? 0) === 0) {
-          setEditingMessageId(null);
-          setEditingMessageValue("");
-          setRegeneratingMessageId(null);
-          setMobileSidebarOpen(false);
-          setOpenActionsConversationId(null);
-          setActionsAnchorRect(null);
-          setOpenProjectActionsProjectId(null);
-          setProjectActionsAnchorRect(null);
-          setRenamingConversationId(null);
-          return;
-        }
-      }
-
-      const { data, error: createError } = await supabase
-        .from("conversations")
-        .insert({
-          user_id: session.user.id,
-          title: "New chat",
-          conversation_type: "chat",
-        })
-        .select(
-          "id, title, updated_at, conversation_type, is_pinned, pinned_at, project_id, is_archived, archived_at"
-        )
-        .single();
-
-      if (createError || !data?.id) {
-        throw new Error(createError?.message || "Failed to create conversation.");
-      }
-
-      const newConversation = normalizeConversation(data as Partial<Conversation>);
-
-      setConversations((previous) =>
-        sortConversations([
-          newConversation,
-          ...previous.filter((item) => item.id !== newConversation.id),
-        ])
-      );
-      setCurrentConversationId(newConversation.id);
+      setCurrentConversationId(null);
       setMessages([]);
       setEditingMessageId(null);
       setEditingMessageValue("");
@@ -4762,14 +4740,7 @@ export default function ChatPage() {
       setOpenProjectActionsProjectId(null);
       setProjectActionsAnchorRect(null);
       setRenamingConversationId(null);
-    } catch (createConversationError) {
-      const messageText =
-        createConversationError instanceof Error
-          ? createConversationError.message
-          : "Failed to create conversation.";
-      setError(messageText);
     } finally {
-      creatingConversationRef.current = false;
       setCreatingConversation(false);
     }
   };
@@ -6938,6 +6909,9 @@ export default function ChatPage() {
     setLoading(true);
     setError("");
 
+    let ensuredConversationForRequest: { id: string; created: boolean } | null = null;
+    let requestUserId: string | null = null;
+
     try {
       const {
         data: { session },
@@ -6952,9 +6926,11 @@ export default function ChatPage() {
         throw new Error("Unauthorized. Please log in again.");
       }
 
-      const ensuredConversationId = await ensureConversationForOutgoingMessage(
+      requestUserId = session.user.id;
+      ensuredConversationForRequest = await ensureConversationForOutgoingMessage(
         session.user.id
       );
+      const ensuredConversationId = ensuredConversationForRequest.id;
       const uploadedAttachments = await uploadPendingImages(
         session.user.id,
         ensuredConversationId,
@@ -7159,6 +7135,37 @@ export default function ChatPage() {
       setInput(message);
       setPendingImageAttachments(pendingImagesToSend);
       setError(messageText);
+
+      if (
+        ensuredConversationForRequest?.created &&
+        requestUserId &&
+        ensuredConversationForRequest.id.length > 0
+      ) {
+        try {
+          const { count, error: emptyCheckError } = await supabase
+            .from("messages")
+            .select("id", { count: "exact", head: true })
+            .eq("conversation_id", ensuredConversationForRequest.id)
+            .eq("user_id", requestUserId);
+
+          if (!emptyCheckError && (count ?? 0) === 0) {
+            await supabase
+              .from("conversations")
+              .delete()
+              .eq("id", ensuredConversationForRequest.id)
+              .eq("user_id", requestUserId);
+
+            setConversations((previous) =>
+              previous.filter((conversation) => conversation.id !== ensuredConversationForRequest?.id)
+            );
+            setCurrentConversationId((previousId) =>
+              previousId === ensuredConversationForRequest?.id ? null : previousId
+            );
+          }
+        } catch {
+          // Best-effort cleanup only.
+        }
+      }
     } finally {
       setLoading(false);
     }
