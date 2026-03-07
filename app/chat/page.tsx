@@ -1575,7 +1575,7 @@ export default function ChatPage() {
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(
     null
   );
-  const [isNewChatDraft, setIsNewChatDraft] = useState(false);
+  const [isNewChatDraft, setIsNewChatDraftState] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [mobileViewportWidth, setMobileViewportWidth] = useState(0);
@@ -1674,6 +1674,10 @@ export default function ChatPage() {
   const accountDropdownMenuRef = useRef<HTMLDivElement | null>(null);
   const actionsAnchorButtonRef = useRef<HTMLButtonElement | null>(null);
   const mobileSwipeGestureRef = useRef<MobileSwipeGesture | null>(null);
+  const setIsNewChatDraft = useCallback((value: boolean) => {
+    isNewChatDraftRef.current = value;
+    setIsNewChatDraftState(value);
+  }, []);
 
   const selectedModelOption = useMemo(
     () => getChatModelOption(selectedModel),
@@ -2996,7 +3000,7 @@ export default function ChatPage() {
       }
       return nextConversations[0]?.id ?? null;
     });
-  }, []);
+  }, [setIsNewChatDraft]);
 
   const loadArchivedConversations = useCallback(async () => {
     const {
@@ -3117,7 +3121,7 @@ export default function ChatPage() {
   }, []);
 
   const ensureConversationForOutgoingMessage = useCallback(async (userId: string) => {
-    if (currentConversationId) {
+    if (!isNewChatDraftRef.current && currentConversationId) {
       setIsNewChatDraft(false);
       return { id: currentConversationId, created: false };
     }
@@ -3150,7 +3154,7 @@ export default function ChatPage() {
     setCurrentConversationId(newConversation.id);
     setMobileSidebarOpen(false);
     return { id: newConversation.id, created: true };
-  }, [currentConversationId]);
+  }, [currentConversationId, setIsNewChatDraft]);
 
   const revokePendingImagePreviewUrls = useCallback(
     (attachments: PendingImageAttachment[]) => {
@@ -4135,10 +4139,6 @@ export default function ChatPage() {
     loadProfile,
     loadProjects,
   ]);
-
-  useEffect(() => {
-    isNewChatDraftRef.current = isNewChatDraft;
-  }, [isNewChatDraft]);
 
   useEffect(() => {
     if (!isAuthenticated) {
