@@ -91,7 +91,7 @@ export default function AdminMonitoringPage() {
           </p>
         </div>
         <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-          <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">OpenAI Errors</p>
+          <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">AI Provider Errors</p>
           <p className="mt-2 text-xl font-semibold text-red-200">{summary.openai_api_errors_30d}</p>
         </div>
         <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">

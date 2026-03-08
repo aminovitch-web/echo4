@@ -89,7 +89,7 @@ export default function AppChrome({ children }: AppChromeProps) {
                     EkoAI
                   </span>
                   <span className="block text-[11px] text-[var(--muted)]">
-                    Powered by GPT-4o
+                    Structured workspace and competitive arena
                   </span>
                 </span>
               </Link>
@@ -208,7 +208,7 @@ export default function AppChrome({ children }: AppChromeProps) {
       {!isImmersiveRoute && (
         <footer className="border-t border-[var(--border)] bg-[color:var(--surface)]/90">
           <div className="mx-auto max-w-7xl px-4 py-3 text-center text-xs text-[var(--muted)] sm:px-6">
-            EkoAI : Powered by GPT-4o
+            EkoAI: Structured intelligence and competitive duels
           </div>
         </footer>
       )}

@@ -344,8 +344,8 @@ export default function ProductIntelligenceCockpit({
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
           <p className="text-sm font-medium text-slate-100">Economics and Cost Monitoring</p>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <WidgetCard label="GPT Cost Today" value={usdPrecise(economics.total_gpt_cost_today_usd)} />
-            <WidgetCard label="GPT Cost This Week" value={usdPrecise(economics.total_gpt_cost_week_usd)} />
+            <WidgetCard label="AI Cost Today" value={usdPrecise(economics.total_gpt_cost_today_usd)} />
+            <WidgetCard label="AI Cost This Week" value={usdPrecise(economics.total_gpt_cost_week_usd)} />
             <WidgetCard label="Average Cost Per Match" value={usdPrecise(economics.avg_cost_per_match_usd)} />
             <WidgetCard label="Average Cost Per User" value={usdPrecise(economics.avg_cost_per_user_usd)} />
             <WidgetCard label="Chat Cost Today" value={usdPrecise(economics.cost_split.today.chat_usd)} />
@@ -512,7 +512,7 @@ export default function ProductIntelligenceCockpit({
         <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
           <p className="text-sm font-medium text-slate-100">Technical Performance</p>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            <WidgetCard label="Average GPT Latency" value={ms(technical.avg_gpt_response_latency_ms)} />
+            <WidgetCard label="Average AI Latency" value={ms(technical.avg_gpt_response_latency_ms)} />
             <WidgetCard
               label="Average Arena Latency"
               value={ms(technical.avg_arena_response_latency_ms)}

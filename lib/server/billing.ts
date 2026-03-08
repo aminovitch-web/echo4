@@ -5,16 +5,13 @@ export const FREE_TRIAL_MESSAGE_LIMIT = 10;
 export const TRIAL_CHAT_MODEL = "gpt-4o-mini" as const;
 export const ACTIVE_SUBSCRIPTION_STATUSES = ["trialing", "active", "past_due"] as const;
 let usersTableAvailability: "unknown" | "present" | "missing" = "unknown";
-const ALL_PREMIUM_CHAT_MODELS: ChatModel[] = ["gpt-4o-mini", "gpt-4o", "gpt-4.1"];
-const PACK_ONLY_ALLOW_GPT4O = process.env.CREDIT_PACK_ALLOW_GPT4O === "true";
-const PACK_ONLY_ALLOWED_CHAT_MODELS: ChatModel[] = PACK_ONLY_ALLOW_GPT4O
-  ? ["gpt-4o-mini", "gpt-4o"]
-  : ["gpt-4o-mini"];
+const PAID_CHAT_MODEL: ChatModel = "gpt-4o";
+const FREE_CHAT_MODEL: ChatModel = "gpt-4o-mini";
 const PLAN_ALLOWED_CHAT_MODELS: Record<string, ChatModel[]> = {
-  discovery: ["gpt-4o-mini"],
-  regular: ALL_PREMIUM_CHAT_MODELS,
-  power: ALL_PREMIUM_CHAT_MODELS,
-  pro_plus: ALL_PREMIUM_CHAT_MODELS,
+  discovery: [FREE_CHAT_MODEL],
+  regular: [PAID_CHAT_MODEL],
+  power: [PAID_CHAT_MODEL],
+  pro_plus: [PAID_CHAT_MODEL],
 };
 
 type ConsumeCreditsRpcRow = {
@@ -155,11 +152,11 @@ const normalizeLedgerMetadata = (
 
 const getPlanAllowedModels = (planId: string | null | undefined): ChatModel[] => {
   if (typeof planId !== "string" || planId.trim().length === 0) {
-    return ["gpt-4o-mini"];
+    return [FREE_CHAT_MODEL];
   }
 
   const normalizedPlanId = planId.trim().toLowerCase();
-  return PLAN_ALLOWED_CHAT_MODELS[normalizedPlanId] ?? ["gpt-4o-mini"];
+  return PLAN_ALLOWED_CHAT_MODELS[normalizedPlanId] ?? [FREE_CHAT_MODEL];
 };
 
 const toEnforcedModel = (allowedModels: ChatModel[]): ChatModel | null => {
@@ -779,11 +776,11 @@ export const consumeSubscriptionCredit = async (
   return creditsAfter;
 };
 
-const getPackOnlyAllowedModels = (): ChatModel[] => PACK_ONLY_ALLOWED_CHAT_MODELS;
+const getPackOnlyAllowedModels = (): ChatModel[] => [PAID_CHAT_MODEL];
 
 const normalizeAllowedModels = (models: ChatModel[]): ChatModel[] => {
   const unique = [...new Set(models)] as ChatModel[];
-  return unique.length > 0 ? unique : (["gpt-4o-mini"] as ChatModel[]);
+  return unique.length > 0 ? unique : ([FREE_CHAT_MODEL] as ChatModel[]);
 };
 
 export const isModelAllowedForAccess = (
@@ -803,7 +800,7 @@ const getAllowedModelsForAccess = (
     return normalizeAllowedModels(getPackOnlyAllowedModels());
   }
 
-  return ["gpt-4o-mini"];
+  return [FREE_CHAT_MODEL];
 };
 
 const getEnforcedModelForAccess = (

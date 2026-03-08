@@ -199,7 +199,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json(
       {
-        error: "Upgrade to continue using GPT-4 voice transcription.",
+        error: "Upgrade to continue using voice transcription.",
         paywall: true,
         trial_messages_limit: FREE_TRIAL_MESSAGE_LIMIT,
         trial_messages_used: accessDecision.trialMessagesUsed,

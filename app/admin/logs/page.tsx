@@ -334,7 +334,7 @@ export default function AdminLogsPage() {
         <p className="text-[11px] uppercase tracking-[0.16em] text-emerald-100/85">Logs</p>
         <h2 className="mt-2 text-2xl font-semibold text-slate-100">Operational Logs</h2>
         <p className="mt-1 text-sm text-slate-400">
-          Stripe webhooks, OpenAI errors, account deletions and admin actions with expandable payloads.
+          Stripe webhooks, AI provider errors, account deletions and admin actions with expandable payloads.
         </p>
       </header>
 

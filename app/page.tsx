@@ -48,21 +48,21 @@ const ARENA_SHOWCASE: Array<{
 
 const WHY_EKOAI_CARDS = [
   {
-    title: "Structured Thinking",
-    punch: "Get clean answers fast.",
-    benefit: "Summaries, clarity, and better reasoning flow.",
+    title: "Sharp Thinking",
+    punch: "Cut noise fast.",
+    benefit: "Get direct answers, clear structure, and execution-ready outputs.",
     glyph: "ST",
   },
   {
-    title: "Competitive Arena",
-    punch: "Feel real pressure.",
-    benefit: "Duel others live in quiz and flag battles.",
+    title: "Competitive Edge",
+    punch: "Train under pressure.",
+    benefit: "Jump into live duels and ranked runs when you want real stakes.",
     glyph: "AR",
   },
   {
     title: "Focused Workspace",
-    punch: "Stay organized.",
-    benefit: "Separate sessions, keep momentum, reduce noise.",
+    punch: "Stay in control.",
+    benefit: "Keep projects clean, preserve context, and move faster every day.",
     glyph: "FW",
   },
 ];
@@ -96,7 +96,7 @@ const CHAT_SHOWCASE: Array<{
       {
         title: "Positioning weaknesses",
         points: [
-          "Messaging explains features but does not clearly separate EkoAI from generic GPT wrappers.",
+          "Messaging explains features but does not clearly separate EkoAI from generic chat tools.",
           "Competitive value appears too late, so the differentiation hook arrives after attention drops.",
         ],
       },
@@ -394,16 +394,19 @@ export default function Home() {
                 EkoAI Workspace
               </p>
               <h1 className="mt-4 break-words text-[clamp(1.6rem,8vw,2.35rem)] font-semibold leading-tight sm:text-5xl lg:text-6xl">
-                Structured intelligence for real work.
+                Think sharper. Execute faster. Compete harder.
                 <br />
-                Competitive edge when you want it.
+                One workspace, two modes.
               </h1>
               <p className="mt-5 max-w-2xl text-sm text-[#d8efe0] sm:text-base">
-                Powered by GPT-4o and refined with our custom interaction layer. EkoAI delivers structured,
-                precise, usable conversations. EkoArena adds competitive pressure when you choose to test
-                yourself.
+                EkoAI gives you direct, structured conversations for real decisions and real output.
+                EkoArena adds live duels and ranked pressure when you want to test your edge.
               </p>
-              <p className="mt-3 text-sm font-medium text-[#e8faef]">A proving ground for competitive minds.</p>
+              <ul className="mt-4 space-y-1.5 text-sm text-[#e8faef]">
+                <li>Direct feedback that helps you move, not stall.</li>
+                <li>Focused sessions built for deep work and fast iteration.</li>
+                <li>Competitive duels that turn knowledge into performance.</li>
+              </ul>
             </div>
 
             <div className="relative z-10 mt-8 flex flex-col items-stretch gap-3 sm:flex-row sm:flex-wrap sm:items-center">
@@ -417,7 +420,7 @@ export default function Home() {
                 href="#arena"
                 className="landing-cta inline-flex h-11 w-full items-center justify-center rounded-xl border border-[#9fc8ae] bg-transparent px-6 text-base font-semibold text-[#e7f8ef] transition hover:bg-[#173126]/45 sm:h-auto sm:w-auto sm:py-3"
               >
-                Explore EkoArena
+                Enter the Arena
               </a>
               <a
                 href="#pricing"
@@ -469,7 +472,7 @@ export default function Home() {
                 Why EkoAI
               </p>
               <h2 className="mt-2 text-3xl font-semibold text-[var(--primary)]">
-                Built for clarity and competition
+                Built to make you think better and win harder
               </h2>
             </header>
             <div className="grid gap-5 md:grid-cols-3">
@@ -500,8 +503,7 @@ export default function Home() {
                 Meet the EkoAI Chat Workspace
               </h2>
               <p className="mx-auto mt-3 max-w-3xl text-sm text-slate-300 sm:text-base">
-                Powered by GPT-4o and refined with our custom interaction layer. Built for clarity, structure,
-                and smoother reasoning flow.
+                A focused chat environment for precise thinking, cleaner structure, and faster execution.
               </p>
             </header>
 

@@ -94,12 +94,6 @@ type SubscriptionRow = {
 
 type ChatModelId = "gpt-4o-mini" | "gpt-4o" | "gpt-4.1";
 
-type ChatModelOption = {
-  id: ChatModelId;
-  label: string;
-  badgeLabel: string;
-};
-
 type ChatTheme = "dark" | "light";
 type SettingsTabId = "general" | "ai_behavior" | "memory" | "conversations" | "account";
 
@@ -571,19 +565,6 @@ function CreateProjectModal({
         </div>
       </div>
     </div>
-  );
-}
-
-type ModelBadgeProps = {
-  label: string;
-};
-
-function ModelBadge({ label }: ModelBadgeProps) {
-  return (
-    <span className="inline-flex items-center gap-2 rounded-full border border-emerald-300/35 bg-slate-900/90 px-2.5 py-1 text-xs font-medium text-emerald-100">
-      <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.7)]" />
-      {label}
-    </span>
   );
 }
 
@@ -1089,30 +1070,10 @@ const extractSubscriptionPlan = (
   return relation;
 };
 
-const CHAT_MODEL_OPTIONS: ChatModelOption[] = [
-  {
-    id: "gpt-4o-mini",
-    label: "GPT-4o mini",
-    badgeLabel: "GPT-4o mini",
-  },
-  {
-    id: "gpt-4o",
-    label: "GPT-4o",
-    badgeLabel: "GPT-4o",
-  },
-  {
-    id: "gpt-4.1",
-    label: "GPT-4.1",
-    badgeLabel: "GPT-4.1",
-  },
-];
 const DEFAULT_CHAT_MODEL: ChatModelId = "gpt-4o-mini";
-const CHAT_MODEL_STORAGE_KEY = "echo4.chat.selected_model";
 const CHAT_THEME_STORAGE_KEY = "echo4.chat.theme";
 const LAST_CHAT_CONVERSATION_STORAGE_KEY = "echo4_last_chat_conversation_id";
-const CHAT_MODEL_ID_SET = new Set<ChatModelId>(
-  CHAT_MODEL_OPTIONS.map((option) => option.id)
-);
+const CHAT_MODEL_ID_SET = new Set<ChatModelId>(["gpt-4o-mini", "gpt-4o", "gpt-4.1"]);
 const MAX_PINNED_CONVERSATIONS = 10;
 const VOICE_RECORDER_PREFERRED_MIME = "audio/webm;codecs=opus";
 const VOICE_RECORDER_FALLBACK_MIME = "audio/webm";
@@ -1203,9 +1164,6 @@ const sortProjects = (items: Project[]) =>
 
 const isChatModelId = (value: string): value is ChatModelId =>
   CHAT_MODEL_ID_SET.has(value as ChatModelId);
-
-const getChatModelOption = (model: ChatModelId): ChatModelOption =>
-  CHAT_MODEL_OPTIONS.find((option) => option.id === model) ?? CHAT_MODEL_OPTIONS[0];
 
 const resolveVoiceRecorderMimeType = () => {
   if (typeof MediaRecorder === "undefined") {
@@ -1454,22 +1412,13 @@ export default function ChatPage() {
   const [checkingSession, setCheckingSession] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [conversations, setConversations] = useState<Conversation[]>([]);  const [projects, setProjects] = useState<Project[]>([]);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [creatingConversation, setCreatingConversation] = useState(false);
   const [selectedModel, setSelectedModel] = useState<ChatModelId>(DEFAULT_CHAT_MODEL);
-  const [enforcedModelFromAccess, setEnforcedModelFromAccess] = useState<ChatModelId | null>(
-    null
-  );
-  const [allowedModelsFromAccess, setAllowedModelsFromAccess] = useState<ChatModelId[] | null>(
-    null
-  );
   const [chatTheme, setChatTheme] = useState<ChatTheme>("dark");
-  const [isModelSelectorOpen, setIsModelSelectorOpen] = useState(false);
-  const [modelSelectorAnchorRect, setModelSelectorAnchorRect] = useState<DOMRect | null>(
-    null
-  );
   const [isAccountDropdownOpen, setIsAccountDropdownOpen] = useState(false);
   const [accountDropdownAnchorRect, setAccountDropdownAnchorRect] =
     useState<DOMRect | null>(null);
@@ -1668,8 +1617,6 @@ export default function ChatPage() {
   const creditsRef = useRef<number | null>(null);
   const skipInitialLoadConversationIdRef = useRef<string | null>(null);
   const isNewChatDraftRef = useRef(false);
-  const modelSelectorButtonRef = useRef<HTMLButtonElement | null>(null);
-  const modelSelectorMenuRef = useRef<HTMLDivElement | null>(null);
   const accountDropdownButtonRef = useRef<HTMLButtonElement | null>(null);
   const accountDropdownMenuRef = useRef<HTMLDivElement | null>(null);
   const actionsAnchorButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -1679,26 +1626,6 @@ export default function ChatPage() {
     setIsNewChatDraftState(value);
   }, []);
 
-  const selectedModelOption = useMemo(
-    () => getChatModelOption(selectedModel),
-    [selectedModel]
-  );
-  const availableModelOptions = useMemo(() => {
-    if (Array.isArray(allowedModelsFromAccess) && allowedModelsFromAccess.length > 0) {
-      const allowed = new Set(allowedModelsFromAccess);
-      const filtered = CHAT_MODEL_OPTIONS.filter((option) => allowed.has(option.id));
-      return filtered.length > 0 ? filtered : CHAT_MODEL_OPTIONS;
-    }
-
-    if (!enforcedModelFromAccess) {
-      return CHAT_MODEL_OPTIONS;
-    }
-
-    const matchingOption = CHAT_MODEL_OPTIONS.find(
-      (option) => option.id === enforcedModelFromAccess
-    );
-    return matchingOption ? [matchingOption] : CHAT_MODEL_OPTIONS;
-  }, [allowedModelsFromAccess, enforcedModelFromAccess]);
   const accountDisplayName = useMemo(() => {
     if (userDisplayName && userDisplayName.trim().length > 0) {
       return userDisplayName.trim();
@@ -1731,10 +1658,10 @@ export default function ChatPage() {
   const isSubscriptionCreditsExhausted = chatAccessReason === "subscription_credits_exhausted";
   const upgradeOverlayTitle = isSubscriptionCreditsExhausted
     ? "No credits remaining on your plan"
-    : "Upgrade to continue using GPT-4";
+    : "Upgrade to continue";
   const upgradeOverlayDescription = isSubscriptionCreditsExhausted
     ? "Your subscription is active, but your monthly credits are exhausted. Buy a credit pack now or wait for your renewal."
-    : "Your free trial is exhausted. Choose a plan to keep chatting with full GPT-4 capabilities.";
+    : "Your free trial is exhausted. Choose a plan to keep chatting with full access.";
   const usageProjection = useMemo(() => {
     const monthToDate = usageAnalyticsMonthToDate;
     const planLimit =
@@ -1891,25 +1818,6 @@ export default function ChatPage() {
 
     return `${normalized.slice(0, 280)}...`;
   }, [customInstructions]);
-  const modelSelectorMenuPosition = useMemo(() => {
-    if (!isModelSelectorOpen || !modelSelectorAnchorRect || typeof window === "undefined") {
-      return null;
-    }
-
-    const MENU_WIDTH = 144;
-    const MENU_HEIGHT = 132;
-    const VIEWPORT_PADDING = 8;
-    let left = modelSelectorAnchorRect.right - MENU_WIDTH;
-    left = Math.max(VIEWPORT_PADDING, left);
-    left = Math.min(left, window.innerWidth - MENU_WIDTH - VIEWPORT_PADDING);
-
-    let top = modelSelectorAnchorRect.bottom + 8;
-    if (top + MENU_HEIGHT > window.innerHeight - VIEWPORT_PADDING) {
-      top = Math.max(VIEWPORT_PADDING, modelSelectorAnchorRect.top - MENU_HEIGHT - 8);
-    }
-
-    return { top, left };
-  }, [isModelSelectorOpen, modelSelectorAnchorRect]);
   const accountDropdownMenuPosition = useMemo(() => {
     if (!isAccountDropdownOpen || !accountDropdownAnchorRect || typeof window === "undefined") {
       return null;
@@ -2831,27 +2739,14 @@ export default function ChatPage() {
       }
 
       if (typeof payload.enforced_model === "string" && isChatModelId(payload.enforced_model)) {
-        setEnforcedModelFromAccess(payload.enforced_model);
         setSelectedModel(payload.enforced_model);
-      } else {
-        setEnforcedModelFromAccess(null);
-      }
-
-      if (Array.isArray(payload.allowed_models)) {
-        const validAllowedModels = payload.allowed_models.filter((model): model is ChatModelId =>
+      } else if (Array.isArray(payload.allowed_models)) {
+        const firstAllowed = payload.allowed_models.find((model): model is ChatModelId =>
           isChatModelId(model)
         );
-        if (validAllowedModels.length > 0) {
-          const deduplicated = [...new Set(validAllowedModels)];
-          setAllowedModelsFromAccess(deduplicated);
-          setSelectedModel((current) =>
-            deduplicated.includes(current) ? current : deduplicated[0]
-          );
-        } else {
-          setAllowedModelsFromAccess(null);
+        if (firstAllowed) {
+          setSelectedModel(firstAllowed);
         }
-      } else {
-        setAllowedModelsFromAccess(null);
       }
 
       setIsUpgradeOverlayOpen(!allowed);
@@ -3405,24 +3300,11 @@ export default function ChatPage() {
       return;
     }
 
-    const storedModel = window.localStorage.getItem(CHAT_MODEL_STORAGE_KEY);
-    if (storedModel && isChatModelId(storedModel)) {
-      setSelectedModel(storedModel);
-    }
-
     const storedTheme = window.localStorage.getItem(CHAT_THEME_STORAGE_KEY);
     if (storedTheme === "dark" || storedTheme === "light") {
       setChatTheme(storedTheme);
     }
   }, []);
-
-  useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-
-    window.localStorage.setItem(CHAT_MODEL_STORAGE_KEY, selectedModel);
-  }, [selectedModel]);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -3820,14 +3702,11 @@ export default function ChatPage() {
         return;
       }
 
-      const clickedInsideModelSelector =
-        (modelSelectorButtonRef.current?.contains(target) ?? false) ||
-        (modelSelectorMenuRef.current?.contains(target) ?? false);
       const clickedInsideAccountDropdown =
         (accountDropdownButtonRef.current?.contains(target) ?? false) ||
         (accountDropdownMenuRef.current?.contains(target) ?? false);
 
-      if (clickedInsideModelSelector || clickedInsideAccountDropdown) {
+      if (clickedInsideAccountDropdown) {
         return;
       }
 
@@ -3840,8 +3719,6 @@ export default function ChatPage() {
         target.closest("[data-conversation-menu-button]") ||
         target.closest("[data-project-menu]") ||
         target.closest("[data-project-menu-button]") ||
-        target.closest("[data-model-selector-menu]") ||
-        target.closest("[data-model-selector-button]") ||
         target.closest("[data-account-dropdown-menu]") ||
         target.closest("[data-account-dropdown-button]")
       ) {
@@ -3853,8 +3730,6 @@ export default function ChatPage() {
       setActionsAnchorRect(null);
       setOpenProjectActionsProjectId(null);
       setProjectActionsAnchorRect(null);
-      setIsModelSelectorOpen(false);
-      setModelSelectorAnchorRect(null);
       setIsAccountDropdownOpen(false);
       setAccountDropdownAnchorRect(null);
     };
@@ -3862,15 +3737,6 @@ export default function ChatPage() {
     document.addEventListener("mousedown", handleOutsideMenuClick);
     return () => document.removeEventListener("mousedown", handleOutsideMenuClick);
   }, []);
-
-  useEffect(() => {
-    if (availableModelOptions.length > 1 || !isModelSelectorOpen) {
-      return;
-    }
-
-    setIsModelSelectorOpen(false);
-    setModelSelectorAnchorRect(null);
-  }, [availableModelOptions.length, isModelSelectorOpen]);
 
   useEffect(() => {
     if (!openActionsConversationId) {
@@ -3929,31 +3795,6 @@ export default function ChatPage() {
     };
   }, [openProjectActionsProjectId]);
 
-  useEffect(() => {
-    if (!isModelSelectorOpen) {
-      return;
-    }
-
-    const updateAnchor = () => {
-      const anchorButton = modelSelectorButtonRef.current;
-      if (!anchorButton) {
-        setIsModelSelectorOpen(false);
-        setModelSelectorAnchorRect(null);
-        return;
-      }
-
-      setModelSelectorAnchorRect(anchorButton.getBoundingClientRect());
-    };
-
-    updateAnchor();
-    window.addEventListener("resize", updateAnchor);
-    window.addEventListener("scroll", updateAnchor, true);
-
-    return () => {
-      window.removeEventListener("resize", updateAnchor);
-      window.removeEventListener("scroll", updateAnchor, true);
-    };
-  }, [isModelSelectorOpen]);
 
   useEffect(() => {
     if (!isAccountDropdownOpen) {
@@ -4357,8 +4198,6 @@ export default function ChatPage() {
     setActionsAnchorRect(null);
     setOpenProjectActionsProjectId(null);
     setProjectActionsAnchorRect(null);
-    setIsModelSelectorOpen(false);
-    setModelSelectorAnchorRect(null);
   };
 
   const handleToggleProjectCollapse = (projectId: string) => {
@@ -5677,7 +5516,7 @@ export default function ChatPage() {
       setError(
         isSubscriptionCreditsExhausted
           ? "No credits remaining for this billing period."
-          : "Upgrade to continue using GPT-4."
+          : "Upgrade to continue."
       );
       return;
     }
@@ -5939,7 +5778,7 @@ export default function ChatPage() {
       }
 
       if (!streamCompleted || !streamedAnyDelta) {
-        throw new Error("Model returned an empty response.");
+        throw new Error("The assistant returned an empty response.");
       }
 
       setMessages((previous) =>
@@ -6878,7 +6717,7 @@ export default function ChatPage() {
       setError(
         isSubscriptionCreditsExhausted
           ? "No credits remaining for this billing period."
-          : "Upgrade to continue using GPT-4."
+          : "Upgrade to continue."
       );
       return;
     }
@@ -7127,7 +6966,7 @@ export default function ChatPage() {
       }
 
       if (!streamCompleted || !streamedAnyDelta) {
-        throw new Error("Model returned an empty response.");
+        throw new Error("The assistant returned an empty response.");
       }
 
       setMessages((previous) =>
@@ -7836,8 +7675,6 @@ export default function ChatPage() {
                     setActionsAnchorRect(null);
                     setOpenProjectActionsProjectId(null);
                     setProjectActionsAnchorRect(null);
-                    setIsModelSelectorOpen(false);
-                    setModelSelectorAnchorRect(null);
                     return true;
                   });
                 }}
@@ -7868,8 +7705,6 @@ export default function ChatPage() {
                     setActionsAnchorRect(null);
                     setOpenProjectActionsProjectId(null);
                     setProjectActionsAnchorRect(null);
-                    setIsModelSelectorOpen(false);
-                    setModelSelectorAnchorRect(null);
                     return true;
                   });
                 }}
@@ -7970,50 +7805,6 @@ export default function ChatPage() {
                 >
                   {signingOut ? "Signing out..." : "Sign out"}
                 </button>
-              </div>,
-              document.body
-            )}
-
-          {isModelSelectorOpen &&
-            modelSelectorMenuPosition &&
-            typeof window !== "undefined" &&
-            createPortal(
-              <div
-                ref={modelSelectorMenuRef}
-                data-model-selector-menu
-                onMouseDown={(event) => event.stopPropagation()}
-                className="fixed z-[10060] w-40 rounded-xl border border-emerald-300/35 bg-slate-950/95 p-1 shadow-[0_0_22px_rgba(16,185,129,0.18)] backdrop-blur-xl"
-                style={{
-                  top: modelSelectorMenuPosition.top,
-                  left: modelSelectorMenuPosition.left,
-                }}
-              >
-                {availableModelOptions.map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    onMouseDown={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      setSelectedModel(option.id);
-                      setIsModelSelectorOpen(false);
-                      setModelSelectorAnchorRect(null);
-                    }}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      setSelectedModel(option.id);
-                      setIsModelSelectorOpen(false);
-                      setModelSelectorAnchorRect(null);
-                    }}
-                    className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-sm transition ${
-                      selectedModel === option.id
-                        ? "bg-emerald-500/15 text-emerald-100"
-                        : "text-slate-200 hover:bg-slate-800/80"
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
               </div>,
               document.body
             )}
@@ -8386,35 +8177,12 @@ export default function ChatPage() {
                       </div>
 
                       <div className="flex w-full min-w-0 items-center gap-2 md:w-auto md:shrink-0">
-                        <button
-                          ref={modelSelectorButtonRef}
-                          type="button"
-                          data-model-selector-button
-                          disabled={
-                            !hasChatAccess ||
-                            regeneratingMessageId !== null ||
-                            availableModelOptions.length <= 1
-                          }
-                          onClick={(event) => {
-                            if (availableModelOptions.length <= 1) {
-                              return;
-                            }
-                            const anchorRect = event.currentTarget.getBoundingClientRect();
-                            setIsModelSelectorOpen((previous) => {
-                              const isOpening = !previous;
-                              setModelSelectorAnchorRect(isOpening ? anchorRect : null);
-                              return isOpening;
-                            });
-                          }}
-                          className="inline-flex h-10 min-h-10 min-w-0 flex-1 items-center justify-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/85 px-2 text-slate-300 transition hover:border-emerald-300/40 hover:text-emerald-100 disabled:cursor-not-allowed disabled:opacity-60 md:min-w-[116px] md:flex-none"
-                          title={
-                            availableModelOptions.length <= 1
-                              ? "Model fixed by your plan"
-                              : "Select model"
-                          }
+                        <div
+                          aria-hidden="true"
+                          className="inline-flex h-10 min-h-10 min-w-0 flex-1 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-2 text-xs font-semibold text-emerald-100 md:min-w-[116px] md:flex-none"
                         >
-                          <ModelBadge label={selectedModelOption.badgeLabel} />
-                        </button>
+                          Auto mode
+                        </div>
 
                         <button
                           type="button"

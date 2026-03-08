@@ -23,18 +23,32 @@ type CreditPack = {
 };
 
 const FREE_TRIAL_MESSAGES = 10;
-const DISCOVERY_ARENA_BULLET = "Arena trial: 1 duel only";
-const REGULAR_ARENA_BULLETS = [
-  "Full competitive access to EkoArena",
-  "Ranked ladder and match history",
-  "Full multiplayer access",
-];
-const DISCOVERY_FEATURES_FALLBACK = [
-  "Great for discovering the platform",
-  "Natural and human-like AI",
-  "Standard response speed",
-  "Designed for lightweight usage",
-];
+const PLAN_FEATURES_OVERRIDE: Record<string, string[]> = {
+  discovery: [
+    "Start strong with structured daily support",
+    "Fast answers for focused tasks",
+    "Arena trial: 1 duel only",
+    "Great for lightweight exploration",
+  ],
+  regular: [
+    "Full competitive access to EkoArena",
+    "Ranked ladder and full match history",
+    "Direct intelligence for daily execution",
+    "Faster responses for active workflows",
+  ],
+  power: [
+    "Unlimited EkoArena battles",
+    "Priority processing during peak activity",
+    "Built for heavy daily workloads",
+    "Higher limits for advanced users",
+  ],
+  pro_plus: [
+    "Maximum speed and stability for power users",
+    "Unlimited EkoArena battles and ranked play",
+    "Top-tier limits for deep production use",
+    "Best option for teams and intensive sessions",
+  ],
+};
 
 const toNumber = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) ? value : 0;
@@ -59,26 +73,13 @@ const parseFeatures = (value: unknown): string[] => {
 };
 
 const normalizePlanFeatures = (planId: string, features: string[]) => {
-  if (planId.toLowerCase() === "regular") {
-    const missingRegularBullets = REGULAR_ARENA_BULLETS.filter(
-      (expected) =>
-        !features.some((feature) => feature.toLowerCase() === expected.toLowerCase())
-    );
-    return missingRegularBullets.length > 0
-      ? [...features, ...missingRegularBullets]
-      : features;
+  const normalizedPlanId = planId.toLowerCase();
+  const override = PLAN_FEATURES_OVERRIDE[normalizedPlanId];
+  if (override) {
+    return override;
   }
 
-  if (planId.toLowerCase() !== "discovery") {
-    return features;
-  }
-
-  const filtered = features.filter((feature) => !/\b(gpt-?4|4o)\b/i.test(feature));
-  const baseFeatures = filtered.length > 0 ? filtered : DISCOVERY_FEATURES_FALLBACK;
-  const hasTrialLimit = baseFeatures.some(
-    (feature) => feature.toLowerCase() === DISCOVERY_ARENA_BULLET.toLowerCase()
-  );
-  return hasTrialLimit ? baseFeatures : [...baseFeatures, DISCOVERY_ARENA_BULLET];
+  return features;
 };
 
 const formatMoney = (priceCents: number | null, currency: string | null) => {
@@ -651,8 +652,8 @@ export default function PricingSection({
               }`}
             >
               {allPlansUnavailable
-                ? "Aucun plan n'est relié à Stripe. Renseigne stripe_price_id pour chaque plan."
-                : `${unavailableCount} plan(s) non disponible(s): stripe_price_id manquant.`}
+                ? "No plans are connected to Stripe. Set stripe_price_id on each plan."
+                : `${unavailableCount} plan(s) unavailable: stripe_price_id is missing.`}
             </div>
           )}
 

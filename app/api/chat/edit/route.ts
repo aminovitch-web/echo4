@@ -268,7 +268,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json(
       {
-        error: "Upgrade to continue using GPT-4.",
+        error: "Upgrade to continue.",
         paywall: true,
         reason: accessDecision.reason,
         active_plan: accessDecision.activePlan

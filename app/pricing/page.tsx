@@ -64,14 +64,14 @@ export default function PricingPage() {
           <div className="absolute inset-x-10 top-10 h-px neon-line opacity-80" />
           <div className="absolute -right-14 -top-14 h-44 w-44 rounded-full bg-[var(--highlight-soft)] blur-3xl" />
           <p className="relative text-xs font-semibold uppercase tracking-[0.18em] text-[#dffbe9]">
-            GPT-4 Experience
+            EkoAI Plans
           </p>
           <h1 className="relative mt-3 text-3xl font-semibold text-[#ecf7ef] sm:text-4xl">
-            Pick your plan and start building
+            Pick your plan and scale your edge
           </h1>
           <p className="relative mt-3 max-w-2xl text-sm text-[#d8efe0] sm:text-base">
-            Start with a free trial, then unlock full-speed GPT-4 conversations with Stripe-managed
-            subscriptions.
+            Start free, then unlock faster responses, higher limits, and full competitive access with
+            Stripe-managed subscriptions.
           </p>
           <div className="relative mt-6 flex flex-wrap gap-3">
             <Link

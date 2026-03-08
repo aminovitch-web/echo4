@@ -21,7 +21,7 @@ export const metadata: Metadata = {
   keywords: [
     "EkoAI",
     "EkoArena",
-    "GPT-4o workspace",
+    "structured AI workspace",
     "AI chat SaaS",
     "multiplayer quiz duels",
     "flag duels",

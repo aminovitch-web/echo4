@@ -147,7 +147,7 @@ export default function SignupPage() {
             Start with EkoAI
           </p>
           <h1 className="relative mt-4 max-w-2xl text-4xl font-semibold leading-tight sm:text-5xl">
-            Your AI conversations, powered by GPT-4o
+            A sharper workspace for real decisions
           </h1>
           <p className="relative mt-5 max-w-xl text-base text-[#d8efe0]">
             Create your workspace in seconds and keep all your conversation history,
