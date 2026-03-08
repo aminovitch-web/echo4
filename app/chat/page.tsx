@@ -2664,8 +2664,6 @@ export default function ChatPage() {
       setHasChatAccess(false);
       setIsUpgradeOverlayOpen(true);
       setChatAccessReason(null);
-      setEnforcedModelFromAccess(null);
-      setAllowedModelsFromAccess(null);
       return null;
     }
 
