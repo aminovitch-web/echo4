@@ -7,7 +7,7 @@ import PricingSection from "@/components/pricing-section";
 import { supabase } from "@/lib/supabase";
 
 type ArenaShowcaseMode = "quiz" | "flag" | "ladder" | "review";
-type ChatShowcaseMode = "saas_analysis" | "advanced_structuring" | "thinking_clarity" | "brutal_ui";
+type ChatShowcaseMode = "business_reality" | "hard_career_callout" | "duel_challenge";
 
 const ARENA_SHOWCASE: Array<{
   id: ArenaShowcaseMode;
@@ -79,126 +79,102 @@ const CHAT_SHOWCASE: Array<{
   }>;
 }> = [
   {
-    id: "saas_analysis",
-    label: "Critical SaaS Analysis",
+    id: "business_reality",
+    label: "Business Reality Check",
     promptTitle: "Example conversations",
-    userPrompt: "Analyze this SaaS landing page critically.",
-    assistantLead: "Here is a direct analysis with priority issues and practical fixes.",
+    userPrompt:
+      "I want to launch a 99 EUR/month app that just repackages public prompts and run ads tomorrow. Will this print money?",
+    assistantLead:
+      "Short answer: no. You are trying to sell a weak copy with no moat. Here is what fails and what to fix now.",
     sections: [
       {
-        title: "UI and hierarchy",
+        title: "What breaks immediately",
         points: [
-          "Hero value proposition is readable but lacks a clear emotional hook.",
-          "Primary CTA contrast is moderate, so urgency drops on first view.",
-          "Section hierarchy stays clean but card rhythm still feels template driven.",
+          "Your offer is generic, so churn will crush you after first billing cycle.",
+          "Paid ads without a sharp position will burn cash before you validate retention.",
+          "Prompt wrappers are easy to copy, so price alone becomes your only weapon.",
         ],
       },
       {
-        title: "Positioning weaknesses",
+        title: "Hard fixes",
         points: [
-          "Messaging explains features but does not clearly separate EkoAI from generic chat tools.",
-          "Competitive value appears too late, so the differentiation hook arrives after attention drops.",
+          "Pick one painful niche problem and solve it better than anyone else.",
+          "Ship onboarding that creates one concrete result in under 5 minutes.",
+          "Track weekly retention and cancel plans that do not pass real usage signals.",
         ],
       },
       {
-        title: "Market positioning adjustments",
+        title: "Execution order",
         points: [
-          "Lead with structured reasoning outcomes, then frame EkoArena as optional pressure mode.",
-          "Tighten copy for decision makers who care about clarity, speed, and execution quality.",
+          "Week 1: niche selection and interview ten target users.",
+          "Week 2: MVP with one killer workflow and usage analytics.",
+          "Week 3: paid test only after retention and activation are proven.",
         ],
       },
     ],
   },
   {
-    id: "advanced_structuring",
-    label: "Advanced Structuring",
+    id: "hard_career_callout",
+    label: "Career and Politics Pressure",
     promptTitle: "Example conversations",
-    userPrompt: "Turn this messy meeting transcript into an actionable roadmap.",
-    assistantLead: "Roadmap generated with phases, milestones, owners, and deadlines.",
+    userPrompt:
+      "I want to quit my job this week and become a political creator full-time. Be honest: should I do it now?",
+    assistantLead:
+      "Right now you are chasing emotion, not strategy. If you jump now, you are gambling. Build proof first.",
     sections: [
       {
-        title: "Phase 1 | Stabilize scope",
+        title: "Weak points to face",
         points: [
-          "Milestone: freeze requirements by Friday and align dependencies.",
-          "Owner: Product Lead.",
-          "Output: approved scope brief and risk map.",
+          "No audience engine means no predictable income.",
+          "No financial runway means panic decisions after two bad months.",
+          "No content system means inconsistent output and fast burnout.",
         ],
       },
       {
-        title: "Phase 2 | Build core",
+        title: "Non-negotiable plan",
         points: [
-          "Milestone: integrated prototype in 14 days with blocker tracking.",
-          "Owner: Engineering Manager.",
-          "Output: alpha release and validation checklist.",
+          "Build 90 days of runway before leaving your salary.",
+          "Publish three high-quality pieces per week for twelve weeks.",
+          "Track real traction: watch time, returning audience, conversion to email list.",
         ],
       },
       {
-        title: "Phase 3 | Launch readiness",
+        title: "Decision rule",
         points: [
-          "Milestone: complete QA, analytics instrumentation, and handoff.",
-          "Owner: Ops and Growth.",
-          "Output: go live checklist with accountable owners.",
+          "Quit only when audience and revenue trend are real for at least eight weeks.",
+          "Until then, keep your job and treat creation like a disciplined second shift.",
         ],
       },
     ],
   },
   {
-    id: "thinking_clarity",
-    label: "Thinking Clarity",
+    id: "duel_challenge",
+    label: "Duel Style Challenge",
     promptTitle: "Example conversations",
-    userPrompt: "Explain this complex topic with progressive reasoning clarity.",
-    assistantLead: "I will layer the explanation from intuition to expert depth.",
+    userPrompt: "Destroy this product pitch in 30 seconds, then challenge me to defend it.",
+    assistantLead:
+      "Your pitch is soft, crowded, and forgettable. You have one minute to prove a real edge.",
     sections: [
       {
-        title: "Layer 1 | Intuition",
+        title: "Aggressive critique",
         points: [
-          "Define the core concept in plain language with one concrete analogy.",
-          "Validate understanding before introducing technical depth.",
+          "Problem statement is vague, so buyers do not feel urgency.",
+          "Value claim sounds like every other tool in the category.",
+          "No proof point, no conversion trigger, no reason to trust.",
         ],
       },
       {
-        title: "Layer 2 | Mechanism",
+        title: "Rewrite target",
         points: [
-          "Break the system into inputs, transformations, and outputs.",
-          "Show where state changes and why each step matters.",
+          "State one painful problem, one measurable outcome, one clear buyer.",
+          "Back the claim with one hard metric from usage or revenue.",
         ],
       },
       {
-        title: "Layer 3 | Expert depth",
+        title: "Competitive challenge",
         points: [
-          "Add edge cases, failure modes, and implementation tradeoffs.",
-          "Close with a compact decision framework for practical use.",
-        ],
-      },
-    ],
-  },
-  {
-    id: "brutal_ui",
-    label: "Brutal UI Critique",
-    promptTitle: "Example conversations",
-    userPrompt: "Brutally critique this product interface.",
-    assistantLead: "Sharp review below, focused on friction and cognitive load.",
-    sections: [
-      {
-        title: "Immediate friction",
-        points: [
-          "Primary action is visually diluted by nearby secondary controls.",
-          "First screen presents too many equal weight blocks, slowing decisions.",
-        ],
-      },
-      {
-        title: "Cognitive load",
-        points: [
-          "Grouping is shallow, so users must repeatedly rescan the interface.",
-          "Label tone shifts between technical and marketing language without structure.",
-        ],
-      },
-      {
-        title: "Concrete fixes",
-        points: [
-          "Promote one primary action per screen and demote secondary actions.",
-          "Rebuild hierarchy in this order: context, action, validation.",
-          "Reduce decorative noise and reserve emphasis for critical decisions only.",
+          "Now rewrite your pitch in 40 words.",
+          "If it is still generic, you lose the round and iterate again.",
         ],
       },
     ],
@@ -235,7 +211,7 @@ export default function Home() {
   const router = useRouter();
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [activeShowcaseMode, setActiveShowcaseMode] = useState<ArenaShowcaseMode>("quiz");
-  const [activeChatMode, setActiveChatMode] = useState<ChatShowcaseMode>("saas_analysis");
+  const [activeChatMode, setActiveChatMode] = useState<ChatShowcaseMode>("business_reality");
   const [arenaBackgroundShift, setArenaBackgroundShift] = useState(0);
   const [chatTilt, setChatTilt] = useState({ rotateX: 0, rotateY: 0 });
   const arenaSectionRef = useRef<HTMLElement | null>(null);
@@ -394,18 +370,16 @@ export default function Home() {
                 EkoAI Workspace
               </p>
               <h1 className="mt-4 break-words text-[clamp(1.6rem,8vw,2.35rem)] font-semibold leading-tight sm:text-5xl lg:text-6xl">
-                Think sharper. Execute faster. Compete harder.
-                <br />
-                One workspace, two modes.
+                Direct AI for hard decisions and real pressure.
               </h1>
               <p className="mt-5 max-w-2xl text-sm text-[#d8efe0] sm:text-base">
-                EkoAI gives you direct, structured conversations for real decisions and real output.
-                EkoArena adds live duels and ranked pressure when you want to test your edge.
+                EkoAI speaks straight, cuts weak reasoning, and pushes clear action inside a focused
+                workspace, then lets you test yourself in live ranked EkoArena duels.
               </p>
               <ul className="mt-4 space-y-1.5 text-sm text-[#e8faef]">
-                <li>Direct feedback that helps you move, not stall.</li>
-                <li>Focused sessions built for deep work and fast iteration.</li>
-                <li>Competitive duels that turn knowledge into performance.</li>
+                <li>Hard honest feedback that exposes blind spots fast.</li>
+                <li>Focused work sessions designed for decisions, output, and momentum.</li>
+                <li>Live quiz and flag duels with ranked pressure when you want real stakes.</li>
               </ul>
             </div>
 
@@ -421,12 +395,6 @@ export default function Home() {
                 className="landing-cta inline-flex h-11 w-full items-center justify-center rounded-xl border border-[#9fc8ae] bg-transparent px-6 text-base font-semibold text-[#e7f8ef] transition hover:bg-[#173126]/45 sm:h-auto sm:w-auto sm:py-3"
               >
                 Enter the Arena
-              </a>
-              <a
-                href="#pricing"
-                className="inline-flex h-11 items-center justify-center text-sm font-semibold text-emerald-100 transition hover:text-emerald-50 sm:h-auto"
-              >
-                See Pricing
               </a>
             </div>
 
