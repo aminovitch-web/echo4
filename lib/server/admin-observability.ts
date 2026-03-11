@@ -16,13 +16,26 @@ const MODEL_PRICING_USD_PER_1M: Record<
   "gpt-4.1": { input: 5, output: 15 },
 };
 
+export type AiCostTelemetry = {
+  requestTokens: number;
+  responseTokens: number;
+  totalTokens: number;
+  requestCostUsd: number;
+  responseCostUsd: number;
+  totalCostUsd: number;
+};
+
 const normalizeChars = (value: number | null | undefined) =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 
-const estimateTokens = (chars: number, ratio: number) =>
+export const estimateTokensFromChars = (chars: number, ratio: number) =>
   chars > 0 ? Math.ceil(chars / Math.max(1, ratio)) : 0;
 
-const estimateCostUsd = (model: string | null, inputTokens: number, outputTokens: number) => {
+export const estimateModelCostUsdFromTokens = (
+  model: string | null,
+  inputTokens: number,
+  outputTokens: number
+) => {
   if (!model) {
     return 0;
   }
@@ -35,6 +48,48 @@ const estimateCostUsd = (model: string | null, inputTokens: number, outputTokens
   const inputCost = (inputTokens / 1_000_000) * pricing.input;
   const outputCost = (outputTokens / 1_000_000) * pricing.output;
   return Number((inputCost + outputCost).toFixed(6));
+};
+
+export const buildAiCostTelemetry = (input: {
+  model: string | null;
+  requestTokens: number;
+  responseTokens: number;
+}): AiCostTelemetry => {
+  const requestTokens = Math.max(0, Math.floor(input.requestTokens));
+  const responseTokens = Math.max(0, Math.floor(input.responseTokens));
+  const totalTokens = requestTokens + responseTokens;
+  const requestCostUsd = estimateModelCostUsdFromTokens(input.model, requestTokens, 0);
+  const responseCostUsd = estimateModelCostUsdFromTokens(input.model, 0, responseTokens);
+  const totalCostUsd = Number((requestCostUsd + responseCostUsd).toFixed(6));
+
+  return {
+    requestTokens,
+    responseTokens,
+    totalTokens,
+    requestCostUsd,
+    responseCostUsd,
+    totalCostUsd,
+  };
+};
+
+export const buildEstimatedAiCostTelemetryFromChars = (input: {
+  model: string | null;
+  inputChars: number;
+  outputChars: number;
+}): AiCostTelemetry => {
+  const requestTokens = estimateTokensFromChars(
+    normalizeChars(input.inputChars),
+    INPUT_TOKEN_CHAR_RATIO
+  );
+  const responseTokens = estimateTokensFromChars(
+    normalizeChars(input.outputChars),
+    OUTPUT_TOKEN_CHAR_RATIO
+  );
+  return buildAiCostTelemetry({
+    model: input.model,
+    requestTokens,
+    responseTokens,
+  });
 };
 
 const isMissingRelationError = (error: unknown) => {
@@ -81,14 +136,11 @@ export const recordAiRequestMetric = async (input: {
 
   const normalizedInputChars = normalizeChars(input.inputChars);
   const normalizedOutputChars = normalizeChars(input.outputChars);
-  const estimatedInputTokens = estimateTokens(normalizedInputChars, INPUT_TOKEN_CHAR_RATIO);
-  const estimatedOutputTokens = estimateTokens(normalizedOutputChars, OUTPUT_TOKEN_CHAR_RATIO);
-  const estimatedTotalTokens = estimatedInputTokens + estimatedOutputTokens;
-  const estimatedCostUsd = estimateCostUsd(
-    typeof input.model === "string" ? input.model : null,
-    estimatedInputTokens,
-    estimatedOutputTokens
-  );
+  const estimatedTelemetry = buildEstimatedAiCostTelemetryFromChars({
+    model: typeof input.model === "string" ? input.model : null,
+    inputChars: normalizedInputChars,
+    outputChars: normalizedOutputChars,
+  });
 
   const { error } = await adminClient.from("ai_request_metrics").insert({
     user_id: input.userId ?? null,
@@ -98,10 +150,10 @@ export const recordAiRequestMetric = async (input: {
     success: input.success,
     input_chars: normalizedInputChars,
     output_chars: normalizedOutputChars,
-    estimated_input_tokens: estimatedInputTokens,
-    estimated_output_tokens: estimatedOutputTokens,
-    estimated_total_tokens: estimatedTotalTokens,
-    estimated_cost_usd: estimatedCostUsd,
+    estimated_input_tokens: estimatedTelemetry.requestTokens,
+    estimated_output_tokens: estimatedTelemetry.responseTokens,
+    estimated_total_tokens: estimatedTelemetry.totalTokens,
+    estimated_cost_usd: estimatedTelemetry.totalCostUsd,
     error_type: input.errorType ?? null,
     error_message: input.errorMessage ?? null,
   });
@@ -115,8 +167,8 @@ export const recordAiRequestMetric = async (input: {
     context_type: inferContextType(input.route),
     route: input.route,
     model: input.model ?? null,
-    tokens_used: estimatedTotalTokens,
-    cost_estimate: estimatedCostUsd,
+    tokens_used: estimatedTelemetry.totalTokens,
+    cost_estimate: estimatedTelemetry.totalCostUsd,
   });
 
   if (usageError && !isMissingRelationError(usageError)) {

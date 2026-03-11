@@ -9,7 +9,7 @@ import {
   intersectEnabledModels,
 } from "@/lib/server/ai-runtime-settings";
 import { getAuthenticatedUserFromRequest } from "@/lib/server/auth";
-import { getAdminSessionModeForUser } from "@/lib/server/admin";
+import { getAdminRoleByUserId, getAdminSessionModeForUser } from "@/lib/server/admin";
 import { createAiDisabledResponse, getSystemSettings } from "@/lib/server/system-settings";
 
 export const runtime = "nodejs";
@@ -29,6 +29,8 @@ export async function GET(request: Request) {
 
     await ensureUserBootstrap(user.id, user.email ?? null);
     const aiRuntimeSettings = await getAiRuntimeSettings();
+    const role = await getAdminRoleByUserId(user.id).catch(() => null);
+    const isSuperAdmin = role === "super_admin";
     const adminMode = await getAdminSessionModeForUser(request, user.id).catch(() => null);
     const isAdminUnlimited = adminMode === "unlimited";
 
@@ -59,6 +61,7 @@ export async function GET(request: Request) {
         daily_credit_cap: null,
         daily_credits_used: 0,
         admin_mode: "unlimited",
+        is_super_admin: isSuperAdmin,
       });
     }
 
@@ -99,6 +102,7 @@ export async function GET(request: Request) {
       credits_locked: accessDecision.creditsLocked,
       daily_credit_cap: accessDecision.dailyCreditCap,
       daily_credits_used: accessDecision.dailyCreditsUsed,
+      is_super_admin: isSuperAdmin,
       ...(hasEnabledModelForAccess
         ? {}
         : { error: "No AI model is currently enabled for your access profile." }),

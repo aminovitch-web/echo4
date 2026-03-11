@@ -129,6 +129,19 @@ type ChatStreamEvent =
       assistant_message_id?: string;
       edited_message_id?: string;
       removed_message_count?: number;
+      telemetry?: {
+        request_tokens?: number;
+        response_tokens?: number;
+        total_tokens?: number;
+        request_cost_usd?: number;
+        response_cost_usd?: number;
+        total_cost_usd?: number;
+      };
+      projection?: {
+        projected_messages?: number;
+        projected_total_tokens?: number;
+        projected_total_cost_usd?: number;
+      };
     }
   | {
       type: "delta";
@@ -162,6 +175,21 @@ type ChatAccessResponse = {
   } | null;
   paywall?: boolean;
   error?: string;
+  is_super_admin?: boolean;
+};
+
+type SuperAdminTokenTelemetry = {
+  requestTokens: number;
+  responseTokens: number;
+  totalTokens: number;
+  requestCostUsd: number;
+  responseCostUsd: number;
+  totalCostUsd: number;
+  projectedMessages: number;
+  projectedTotalTokens: number;
+  projectedTotalCostUsd: number;
+  capturedAt: string;
+  model: string;
 };
 
 type StripeSubscriptionStateResponse = {
@@ -1407,6 +1435,66 @@ const parseChatStreamEvent = (line: string): ChatStreamEvent | null => {
   return null;
 };
 
+const toFinitePositiveNumber = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+
+const parseSuperAdminTelemetryFromEvent = (
+  event: ChatStreamEvent,
+  fallbackModel: string
+): SuperAdminTokenTelemetry | null => {
+  if (!("telemetry" in event) || !event.telemetry || typeof event.telemetry !== "object") {
+    return null;
+  }
+
+  const telemetry = event.telemetry;
+  const projection =
+    "projection" in event && event.projection && typeof event.projection === "object"
+      ? event.projection
+      : null;
+
+  const requestTokens = Math.floor(toFinitePositiveNumber(telemetry.request_tokens));
+  const responseTokens = Math.floor(toFinitePositiveNumber(telemetry.response_tokens));
+  const totalTokensRaw = Math.floor(toFinitePositiveNumber(telemetry.total_tokens));
+  const totalTokens = Math.max(totalTokensRaw, requestTokens + responseTokens);
+  const requestCostUsd = Number(toFinitePositiveNumber(telemetry.request_cost_usd).toFixed(6));
+  const responseCostUsd = Number(toFinitePositiveNumber(telemetry.response_cost_usd).toFixed(6));
+  const totalCostUsd = Number(
+    Math.max(
+      toFinitePositiveNumber(telemetry.total_cost_usd),
+      requestCostUsd + responseCostUsd
+    ).toFixed(6)
+  );
+  const projectedMessages = Math.max(
+    1,
+    Math.floor(toFinitePositiveNumber(projection?.projected_messages)) || 30
+  );
+  const projectedTotalTokens = Math.max(
+    0,
+    Math.floor(toFinitePositiveNumber(projection?.projected_total_tokens)) ||
+      totalTokens * projectedMessages
+  );
+  const projectedTotalCostUsd = Number(
+    Math.max(
+      toFinitePositiveNumber(projection?.projected_total_cost_usd),
+      totalCostUsd * projectedMessages
+    ).toFixed(6)
+  );
+
+  return {
+    requestTokens,
+    responseTokens,
+    totalTokens,
+    requestCostUsd,
+    responseCostUsd,
+    totalCostUsd,
+    projectedMessages,
+    projectedTotalTokens,
+    projectedTotalCostUsd,
+    capturedAt: new Date().toISOString(),
+    model: typeof event.model === "string" && event.model.trim().length > 0 ? event.model : fallbackModel,
+  };
+};
+
 export default function ChatPage() {
   const router = useRouter();
   const [checkingSession, setCheckingSession] = useState(true);
@@ -1418,6 +1506,16 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(false);
   const [creatingConversation, setCreatingConversation] = useState(false);
   const [selectedModel, setSelectedModel] = useState<ChatModelId>(DEFAULT_CHAT_MODEL);
+  const [superAdminModelCatalog, setSuperAdminModelCatalog] = useState<string[]>([]);
+  const [superAdminSelectedModel, setSuperAdminSelectedModel] = useState("gpt-4o");
+  const [loadingSuperAdminModels, setLoadingSuperAdminModels] = useState(false);
+  const [superAdminModelError, setSuperAdminModelError] = useState("");
+  const [isSuperAdminMonitorOpen, setIsSuperAdminMonitorOpen] = useState(true);
+  const [latestSuperAdminTelemetry, setLatestSuperAdminTelemetry] =
+    useState<SuperAdminTokenTelemetry | null>(null);
+  const [superAdminTelemetryHistory, setSuperAdminTelemetryHistory] = useState<
+    SuperAdminTokenTelemetry[]
+  >([]);
   const [chatTheme, setChatTheme] = useState<ChatTheme>("dark");
   const [isAccountDropdownOpen, setIsAccountDropdownOpen] = useState(false);
   const [accountDropdownAnchorRect, setAccountDropdownAnchorRect] =
@@ -1662,6 +1760,19 @@ export default function ChatPage() {
   const upgradeOverlayDescription = isSubscriptionCreditsExhausted
     ? "Your subscription is active, but your monthly credits are exhausted. Buy a credit pack now or wait for your renewal."
     : "Your free trial is exhausted. Choose a plan to keep chatting with full access.";
+  const effectiveSelectedModel = isSuperAdmin
+    ? superAdminSelectedModel.trim() || "gpt-4o"
+    : selectedModel;
+  const averageTelemetryCostUsd = useMemo(() => {
+    if (superAdminTelemetryHistory.length === 0) {
+      return 0;
+    }
+    const total = superAdminTelemetryHistory.reduce(
+      (sum, item) => sum + item.totalCostUsd,
+      0
+    );
+    return Number((total / superAdminTelemetryHistory.length).toFixed(6));
+  }, [superAdminTelemetryHistory]);
   const usageProjection = useMemo(() => {
     const monthToDate = usageAnalyticsMonthToDate;
     const planLimit =
@@ -2683,6 +2794,10 @@ export default function ChatPage() {
 
       const allowed = Boolean(payload.allowed);
       let resolvedCredits: number | null = null;
+      const isSuperAdminFromPayload = payload.is_super_admin === true;
+      if (isSuperAdminFromPayload) {
+        setIsSuperAdmin(true);
+      }
       setChatAccessReason(typeof payload.reason === "string" ? payload.reason : null);
       setHasChatAccess(allowed);
       setTrialMessagesUsed(
@@ -2736,7 +2851,11 @@ export default function ChatPage() {
         }
       }
 
-      if (typeof payload.enforced_model === "string" && isChatModelId(payload.enforced_model)) {
+      if (isSuperAdminFromPayload) {
+        if (typeof payload.enforced_model === "string" && payload.enforced_model.trim().length > 0) {
+          setSuperAdminSelectedModel(payload.enforced_model);
+        }
+      } else if (typeof payload.enforced_model === "string" && isChatModelId(payload.enforced_model)) {
         setSelectedModel(payload.enforced_model);
       } else if (Array.isArray(payload.allowed_models)) {
         const firstAllowed = payload.allowed_models.find((model): model is ChatModelId =>
@@ -3303,6 +3422,81 @@ export default function ChatPage() {
       setChatTheme(storedTheme);
     }
   }, []);
+
+  const loadSuperAdminModelCatalog = useCallback(async () => {
+    const {
+      data: { session },
+      error: sessionError,
+    } = await supabase.auth.getSession();
+
+    if (sessionError || !session?.access_token) {
+      setSuperAdminModelCatalog([]);
+      setSuperAdminModelError("");
+      return;
+    }
+
+    setLoadingSuperAdminModels(true);
+    setSuperAdminModelError("");
+
+    try {
+      const response = await fetch("/api/admin/openai-models", {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        models?: string[];
+        default_model?: string | null;
+        error?: string;
+      };
+
+      if (!response.ok) {
+        throw new Error(payload.error || "Failed to load OpenAI model catalog.");
+      }
+
+      const models = Array.isArray(payload.models)
+        ? payload.models.filter((value): value is string =>
+            typeof value === "string" && value.trim().length > 0
+          )
+        : [];
+      setSuperAdminModelCatalog(models);
+
+      const fallbackModel =
+        typeof payload.default_model === "string" && payload.default_model.trim().length > 0
+          ? payload.default_model
+          : models.includes("gpt-4o")
+            ? "gpt-4o"
+            : models[0] ?? "gpt-4o";
+
+      setSuperAdminSelectedModel((current) =>
+        current && models.includes(current) ? current : fallbackModel
+      );
+    } catch (catalogError) {
+      const messageText =
+        catalogError instanceof Error
+          ? catalogError.message
+          : "Failed to load OpenAI model catalog.";
+      setSuperAdminModelCatalog([]);
+      setSuperAdminModelError(messageText);
+    } finally {
+      setLoadingSuperAdminModels(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isSuperAdmin) {
+      setSuperAdminModelCatalog([]);
+      setSuperAdminModelError("");
+      setLatestSuperAdminTelemetry(null);
+      setSuperAdminTelemetryHistory([]);
+      return;
+    }
+
+    setIsSuperAdminMonitorOpen(true);
+    void loadSuperAdminModelCatalog();
+  }, [isSuperAdmin, loadSuperAdminModelCatalog]);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -5606,7 +5800,7 @@ export default function ChatPage() {
           conversation_id: currentConversationId,
           message_id: messageId,
           content: nextContent,
-          selected_model: selectedModel,
+          selected_model: effectiveSelectedModel,
         }),
       });
 
@@ -5733,8 +5927,20 @@ export default function ChatPage() {
           setTrialMessagesRemaining(event.credits_remaining);
         }
 
-        if (typeof event.model === "string" && isChatModelId(event.model)) {
-          setSelectedModel(event.model);
+        if (typeof event.model === "string" && event.model.trim().length > 0) {
+          if (isSuperAdmin) {
+            setSuperAdminSelectedModel(event.model);
+          } else if (isChatModelId(event.model)) {
+            setSelectedModel(event.model);
+          }
+        }
+
+        if (isSuperAdmin) {
+          const telemetry = parseSuperAdminTelemetryFromEvent(event, effectiveSelectedModel);
+          if (telemetry) {
+            setLatestSuperAdminTelemetry(telemetry);
+            setSuperAdminTelemetryHistory((current) => [telemetry, ...current].slice(0, 40));
+          }
         }
 
         if (event.type === "done") {
@@ -6802,7 +7008,7 @@ export default function ChatPage() {
       const formData = new FormData();
       formData.append("message", message);
       formData.append("conversation_id", ensuredConversationId);
-      formData.append("selected_model", selectedModel);
+      formData.append("selected_model", effectiveSelectedModel);
       if (uploadedAttachments.length > 0) {
         formData.append("attachments_json", JSON.stringify(uploadedAttachments));
       }
@@ -6921,8 +7127,20 @@ export default function ChatPage() {
           setTrialMessagesRemaining(event.credits_remaining);
         }
 
-        if (typeof event.model === "string" && isChatModelId(event.model)) {
-          setSelectedModel(event.model);
+        if (typeof event.model === "string" && event.model.trim().length > 0) {
+          if (isSuperAdmin) {
+            setSuperAdminSelectedModel(event.model);
+          } else if (isChatModelId(event.model)) {
+            setSelectedModel(event.model);
+          }
+        }
+
+        if (isSuperAdmin) {
+          const telemetry = parseSuperAdminTelemetryFromEvent(event, effectiveSelectedModel);
+          if (telemetry) {
+            setLatestSuperAdminTelemetry(telemetry);
+            setSuperAdminTelemetryHistory((current) => [telemetry, ...current].slice(0, 40));
+          }
         }
 
         if (event.type === "done") {
@@ -7748,6 +7966,106 @@ export default function ChatPage() {
             <MoonIcon />
           </button>
 
+          {isSuperAdmin ? (
+            <>
+              {isSuperAdminMonitorOpen ? (
+                <>
+                  <div className="fixed right-4 top-20 z-[10061] hidden w-[320px] rounded-2xl border border-emerald-300/30 bg-slate-950/92 p-3 shadow-[0_0_30px_rgba(16,185,129,0.18)] backdrop-blur-xl lg:block">
+                    <div className="mb-3 flex items-center justify-between">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-100/85">
+                        Super Admin Runtime
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setIsSuperAdminMonitorOpen(false)}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700/80 bg-slate-900/80 text-xs text-slate-200 transition hover:text-emerald-100"
+                        title="Hide runtime panel"
+                      >
+                        X
+                      </button>
+                    </div>
+                    <div className="space-y-2 text-xs text-slate-300">
+                      <p className="truncate text-slate-400">
+                        Model: {latestSuperAdminTelemetry?.model ?? effectiveSelectedModel}
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2">
+                          <p className="text-[10px] uppercase tracking-[0.12em] text-slate-500">Req tokens</p>
+                          <p className="mt-1 text-sm font-semibold text-slate-100">
+                            {latestSuperAdminTelemetry?.requestTokens ?? 0}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2">
+                          <p className="text-[10px] uppercase tracking-[0.12em] text-slate-500">Res tokens</p>
+                          <p className="mt-1 text-sm font-semibold text-slate-100">
+                            {latestSuperAdminTelemetry?.responseTokens ?? 0}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2">
+                          <p className="text-[10px] uppercase tracking-[0.12em] text-slate-500">Total tokens</p>
+                          <p className="mt-1 text-sm font-semibold text-slate-100">
+                            {latestSuperAdminTelemetry?.totalTokens ?? 0}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2">
+                          <p className="text-[10px] uppercase tracking-[0.12em] text-slate-500">Total cost</p>
+                          <p className="mt-1 text-sm font-semibold text-emerald-100">
+                            ${latestSuperAdminTelemetry?.totalCostUsd.toFixed(6) ?? "0.000000"}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2">
+                        <p className="text-[10px] uppercase tracking-[0.12em] text-slate-500">
+                          Projection ({latestSuperAdminTelemetry?.projectedMessages ?? 30} messages)
+                        </p>
+                        <p className="mt-1 text-sm font-semibold text-emerald-100">
+                          ${latestSuperAdminTelemetry?.projectedTotalCostUsd.toFixed(6) ?? "0.000000"}
+                        </p>
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          Tokens: {latestSuperAdminTelemetry?.projectedTotalTokens ?? 0}
+                        </p>
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        Avg/message cost: ${averageTelemetryCostUsd.toFixed(6)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+6.2rem)] z-[10061] rounded-2xl border border-emerald-300/30 bg-slate-950/95 p-3 shadow-[0_0_24px_rgba(16,185,129,0.2)] backdrop-blur-xl lg:hidden">
+                    <div className="mb-2 flex items-center justify-between">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-100/85">
+                        Runtime tokens and cost
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setIsSuperAdminMonitorOpen(false)}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-900/80 text-[10px] text-slate-200"
+                        title="Hide runtime panel"
+                      >
+                        X
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-300">
+                      <p>Req: {latestSuperAdminTelemetry?.requestTokens ?? 0}</p>
+                      <p>Res: {latestSuperAdminTelemetry?.responseTokens ?? 0}</p>
+                      <p>Total: {latestSuperAdminTelemetry?.totalTokens ?? 0}</p>
+                      <p>${latestSuperAdminTelemetry?.totalCostUsd.toFixed(6) ?? "0.000000"}</p>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setIsSuperAdminMonitorOpen(true)}
+                  className="fixed right-3 top-16 z-[10061] inline-flex h-10 items-center justify-center rounded-xl border border-emerald-300/40 bg-slate-950/88 px-3 text-xs font-semibold text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.18)] transition hover:border-emerald-200/65"
+                  title="Open runtime panel"
+                >
+                  Runtime
+                </button>
+              )}
+            </>
+          ) : null}
+
           {isAccountDropdownOpen &&
             accountDropdownMenuPosition &&
             typeof window !== "undefined" &&
@@ -8097,6 +8415,12 @@ export default function ChatPage() {
                 </div>
               )}
 
+              {isSuperAdmin && superAdminModelError ? (
+                <p className="mb-3 rounded-xl border border-amber-300/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+                  {superAdminModelError}
+                </p>
+              ) : null}
+
               <div className="flex items-end gap-2 sm:gap-3">
                 <form
                   onSubmit={handleSubmit}
@@ -8175,12 +8499,43 @@ export default function ChatPage() {
                       </div>
 
                       <div className="flex w-full min-w-0 items-center gap-2 md:w-auto md:shrink-0">
-                        <div
-                          aria-hidden="true"
-                          className="inline-flex h-10 min-h-10 min-w-0 flex-1 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-2 text-xs font-semibold text-emerald-100 md:min-w-[116px] md:flex-none"
-                        >
-                          Auto mode
-                        </div>
+                        {isSuperAdmin ? (
+                          <div className="min-w-0 flex-1 md:min-w-[220px] md:flex-none">
+                            <label
+                              htmlFor="super-admin-model-select"
+                              className="sr-only"
+                            >
+                              OpenAI model
+                            </label>
+                            <select
+                              id="super-admin-model-select"
+                              value={effectiveSelectedModel}
+                              onChange={(event) => {
+                                setSuperAdminSelectedModel(event.target.value);
+                              }}
+                              disabled={loading || creatingConversation || loadingSuperAdminModels}
+                              className="h-10 w-full rounded-xl border border-emerald-300/40 bg-slate-900/90 px-3 text-xs font-semibold text-emerald-100 outline-none transition focus:border-emerald-200/70 disabled:cursor-not-allowed disabled:opacity-60"
+                              title="Super Admin model selection"
+                            >
+                              {superAdminModelCatalog.length === 0 ? (
+                                <option value="gpt-4o">gpt-4o</option>
+                              ) : (
+                                superAdminModelCatalog.map((model) => (
+                                  <option key={model} value={model}>
+                                    {model}
+                                  </option>
+                                ))
+                              )}
+                            </select>
+                          </div>
+                        ) : (
+                          <div
+                            aria-hidden="true"
+                            className="inline-flex h-10 min-h-10 min-w-0 flex-1 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 px-2 text-xs font-semibold text-emerald-100 md:min-w-[116px] md:flex-none"
+                          >
+                            Auto mode
+                          </div>
+                        )}
 
                         <button
                           type="button"

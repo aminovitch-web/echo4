@@ -24,11 +24,21 @@ import {
 } from "@/lib/server/ai-runtime-settings";
 import { consumeSharedRateLimit } from "@/lib/server/rate-limit";
 import {
+  buildAiCostTelemetry,
+  buildEstimatedAiCostTelemetryFromChars,
   recordAiRequestMetric,
   safeLogSystemEvent,
   touchUserLastActivity,
 } from "@/lib/server/admin-observability";
-import { getAdminSessionModeForUser, logSecurityEvent } from "@/lib/server/admin";
+import {
+  getAdminRoleByUserId,
+  getAdminSessionModeForUser,
+  logSecurityEvent,
+} from "@/lib/server/admin";
+import {
+  getOpenAiModelCatalog,
+  resolveSuperAdminRequestedModel,
+} from "@/lib/server/openai-models";
 import { createAiDisabledResponse, getSystemSettings } from "@/lib/server/system-settings";
 
 export const runtime = "nodejs";
@@ -461,7 +471,9 @@ export async function POST(request: Request) {
     messageAttachments = parsed.attachments;
   }
 
-  let selectedModel = parseSelectedModel(selectedModelInput);
+  const requestedModelId =
+    typeof selectedModelInput === "string" ? selectedModelInput.trim() : "";
+  let selectedModel: string = parseSelectedModel(selectedModelInput);
   const aiRuntimeSettings = await getAiRuntimeSettings();
 
   if (attachments.length > MAX_ATTACHMENTS) {
@@ -598,6 +610,14 @@ export async function POST(request: Request) {
 
   void touchUserLastActivity(user.id);
 
+  let isSuperAdminRole = false;
+  try {
+    const adminRole = await getAdminRoleByUserId(user.id);
+    isSuperAdminRole = adminRole === "super_admin";
+  } catch {
+    isSuperAdminRole = false;
+  }
+
   let accessDecision: Awaited<ReturnType<typeof canUserSendMessage>>;
   let isAdminUnlimitedMode = false;
 
@@ -694,19 +714,32 @@ export async function POST(request: Request) {
     ? ["gpt-4o"]
     : intersectEnabledModels(accessDecision.allowedModels, aiRuntimeSettings.enabledModels);
 
-  if (runtimeAllowedModels.length === 0) {
+  if (!isSuperAdminRole && runtimeAllowedModels.length === 0) {
     return NextResponse.json(
       { error: "No AI model is currently enabled for this account profile." },
       { status: 503 }
     );
   }
 
-  if (
+  if (isSuperAdminRole) {
+    let modelCatalog: string[];
+    try {
+      modelCatalog = await getOpenAiModelCatalog();
+    } catch {
+      modelCatalog = ["gpt-4o"];
+    }
+
+    selectedModel = resolveSuperAdminRequestedModel(
+      requestedModelId,
+      modelCatalog,
+      "gpt-4o"
+    );
+  } else if (
     accessDecision.enforcedModel &&
     runtimeAllowedModels.includes(accessDecision.enforcedModel)
   ) {
     selectedModel = accessDecision.enforcedModel;
-  } else if (!isModelAllowedForAccess(selectedModel, { allowedModels: runtimeAllowedModels })) {
+  } else if (!isModelAllowedForAccess(parseSelectedModel(selectedModel), { allowedModels: runtimeAllowedModels })) {
     selectedModel = runtimeAllowedModels.includes(aiRuntimeSettings.defaultModel)
       ? aiRuntimeSettings.defaultModel
       : runtimeAllowedModels[0];
@@ -1141,6 +1174,21 @@ export async function POST(request: Request) {
     (sum, inputMessage) => sum + getInputMessageCharCount(inputMessage),
     0
   );
+  const buildCostProjection = (requestTokens: number, responseTokens: number, totalCostUsd: number) => ({
+    projected_messages: 30,
+    projected_total_tokens: (requestTokens + responseTokens) * 30,
+    projected_total_cost_usd: Number((totalCostUsd * 30).toFixed(6)),
+  });
+  const initialTelemetry = buildEstimatedAiCostTelemetryFromChars({
+    model: selectedModel,
+    inputChars: estimatedInputChars,
+    outputChars: 0,
+  });
+  const initialProjection = buildCostProjection(
+    initialTelemetry.requestTokens,
+    initialTelemetry.responseTokens,
+    initialTelemetry.totalCostUsd
+  );
 
   const openai = new OpenAI({
     apiKey: openaiApiKey,
@@ -1168,6 +1216,15 @@ export async function POST(request: Request) {
               type: "meta",
               conversation_id: conversationId,
               model: selectedModel,
+              telemetry: {
+                request_tokens: initialTelemetry.requestTokens,
+                response_tokens: initialTelemetry.responseTokens,
+                total_tokens: initialTelemetry.totalTokens,
+                request_cost_usd: initialTelemetry.requestCostUsd,
+                response_cost_usd: initialTelemetry.responseCostUsd,
+                total_cost_usd: initialTelemetry.totalCostUsd,
+              },
+              projection: initialProjection,
             });
 
             const responseCreatePayload = {
@@ -1184,24 +1241,70 @@ export async function POST(request: Request) {
             const responseStream = (await openai.responses.create(
               responseCreatePayload as never,
               { signal: request.signal }
-            )) as unknown as AsyncIterable<{
-              type: string;
-              delta?: string;
-            }>;
+            )) as unknown as AsyncIterable<Record<string, unknown>>;
 
             let streamedReply = "";
+            let usageTokensFromProvider: {
+              requestTokens: number;
+              responseTokens: number;
+              totalTokens: number;
+            } | null = null;
 
             for await (const event of responseStream) {
-              if (event.type !== "response.output_text.delta") {
+              const eventType = typeof event.type === "string" ? event.type : "";
+              if (eventType === "response.completed") {
+                const maybeResponse =
+                  event.response && typeof event.response === "object"
+                    ? (event.response as { usage?: unknown })
+                    : null;
+                const maybeUsage =
+                  maybeResponse?.usage && typeof maybeResponse.usage === "object"
+                    ? (maybeResponse.usage as {
+                        input_tokens?: unknown;
+                        output_tokens?: unknown;
+                        total_tokens?: unknown;
+                      })
+                    : null;
+                if (maybeUsage) {
+                  const requestTokens =
+                    typeof maybeUsage.input_tokens === "number" &&
+                    Number.isFinite(maybeUsage.input_tokens) &&
+                    maybeUsage.input_tokens >= 0
+                      ? Math.floor(maybeUsage.input_tokens)
+                      : 0;
+                  const responseTokens =
+                    typeof maybeUsage.output_tokens === "number" &&
+                    Number.isFinite(maybeUsage.output_tokens) &&
+                    maybeUsage.output_tokens >= 0
+                      ? Math.floor(maybeUsage.output_tokens)
+                      : 0;
+                  const totalTokensRaw =
+                    typeof maybeUsage.total_tokens === "number" &&
+                    Number.isFinite(maybeUsage.total_tokens) &&
+                    maybeUsage.total_tokens >= 0
+                      ? Math.floor(maybeUsage.total_tokens)
+                      : requestTokens + responseTokens;
+
+                  usageTokensFromProvider = {
+                    requestTokens,
+                    responseTokens,
+                    totalTokens: Math.max(totalTokensRaw, requestTokens + responseTokens),
+                  };
+                }
                 continue;
               }
 
-              if (!event.delta) {
+              if (eventType !== "response.output_text.delta") {
                 continue;
               }
 
-              streamedReply += event.delta;
-              pushEvent({ type: "delta", text: event.delta });
+              const delta = typeof event.delta === "string" ? event.delta : "";
+              if (!delta) {
+                continue;
+              }
+
+              streamedReply += delta;
+              pushEvent({ type: "delta", text: delta });
             }
 
             const reply = streamedReply.trim();
@@ -1449,6 +1552,23 @@ export async function POST(request: Request) {
               });
             }
 
+            const finalTelemetry = usageTokensFromProvider
+              ? buildAiCostTelemetry({
+                  model: selectedModel,
+                  requestTokens: usageTokensFromProvider.requestTokens,
+                  responseTokens: usageTokensFromProvider.responseTokens,
+                })
+              : buildEstimatedAiCostTelemetryFromChars({
+                  model: selectedModel,
+                  inputChars: estimatedInputChars,
+                  outputChars: reply.length,
+                });
+            const projection = buildCostProjection(
+              finalTelemetry.requestTokens,
+              finalTelemetry.responseTokens,
+              finalTelemetry.totalCostUsd
+            );
+
             const nextRemainingCredits = remainingCreditsAfterDebit;
 
             void recordAiRequestMetric({
@@ -1468,6 +1588,15 @@ export async function POST(request: Request) {
                   ? nextRemainingCredits
                   : undefined,
               model: selectedModel,
+              telemetry: {
+                request_tokens: finalTelemetry.requestTokens,
+                response_tokens: finalTelemetry.responseTokens,
+                total_tokens: finalTelemetry.totalTokens,
+                request_cost_usd: finalTelemetry.requestCostUsd,
+                response_cost_usd: finalTelemetry.responseCostUsd,
+                total_cost_usd: finalTelemetry.totalCostUsd,
+              },
+              projection,
             });
             closeStream();
           } catch (error) {
