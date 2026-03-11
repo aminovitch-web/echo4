@@ -45,3 +45,6 @@ stripe-listen.log
 next-env.d.ts
 
 supabase/sql/*.sql
+
+# private generated dossiers / exports (never commit)
+private-reports/

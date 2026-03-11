@@ -2,10 +2,10 @@ import Stripe from "stripe";
 import { expect, test } from "@playwright/test";
 import { e2eEnv, mutationSkipReason } from "./helpers/env";
 import {
+  adminClient,
   createConfirmedUser,
   deleteUserById,
   getAnyActiveCreditPackId,
-  getAnyActiveStripePlanId,
   getWebhookEventStatus,
   setStripeProcessingEnabled,
   signInWithPassword,
@@ -16,6 +16,40 @@ test.describe("Billing and webhook critical flows", () => {
   test.describe.configure({ mode: "serial" });
 
   const cleanupUserIds = new Set<string>();
+
+  const getCheckoutReadyPlanId = async () => {
+    const { data, error } = await adminClient
+      .from("subscription_plans")
+      .select("id, stripe_price_id")
+      .eq("active", true)
+      .not("stripe_price_id", "is", null)
+      .limit(25);
+
+    if (error) {
+      throw error;
+    }
+
+    const stripe = new Stripe(e2eEnv.stripeSecretKey);
+    for (const row of data ?? []) {
+      const planId = typeof row.id === "string" ? row.id : null;
+      const stripePriceId =
+        typeof row.stripe_price_id === "string" ? row.stripe_price_id : null;
+      if (!planId || !stripePriceId) {
+        continue;
+      }
+
+      try {
+        const price = await stripe.prices.retrieve(stripePriceId);
+        if (typeof price?.id === "string" && price.id.length > 0) {
+          return planId;
+        }
+      } catch {
+        // Ignore invalid Stripe prices for the currently configured key.
+      }
+    }
+
+    return null;
+  };
 
   test.afterAll(async () => {
     for (const userId of cleanupUserIds) {
@@ -34,10 +68,10 @@ test.describe("Billing and webhook critical flows", () => {
     cleanupUserIds.add(user.id);
 
     const { accessToken } = await signInWithPassword(user.email, user.password);
-    const stripePlanId = await getAnyActiveStripePlanId();
+    const stripePlanId = await getCheckoutReadyPlanId();
     const creditPackId = await getAnyActiveCreditPackId();
 
-    test.skip(!stripePlanId, "No active subscription plan with stripe_price_id.");
+    test.skip(!stripePlanId, "No active subscription plan has a valid Stripe price for this key.");
     test.skip(!creditPackId, "No active credit pack found.");
 
     const subscriptionRes = await request.post("/api/stripe/checkout", {

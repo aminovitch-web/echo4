@@ -33,12 +33,11 @@ export async function GET(request: Request) {
     const isAdminUnlimited = adminMode === "unlimited";
 
     if (isAdminUnlimited) {
-      const allowedModels = [...aiRuntimeSettings.enabledModels];
-      const hasEnabledModelForAccess = allowedModels.length > 0;
-      const resolvedEnforcedModel = allowedModels.length === 1 ? allowedModels[0] : null;
+      const allowedModels = ["gpt-4o"];
+      const resolvedEnforcedModel = "gpt-4o";
 
       return NextResponse.json({
-        allowed: hasEnabledModelForAccess,
+        allowed: true,
         reason: "active_subscription",
         credits_remaining: 999999,
         trial_messages_limit: FREE_TRIAL_MESSAGE_LIMIT,
@@ -60,9 +59,6 @@ export async function GET(request: Request) {
         daily_credit_cap: null,
         daily_credits_used: 0,
         admin_mode: "unlimited",
-        ...(hasEnabledModelForAccess
-          ? {}
-          : { error: "No AI model is currently enabled for your access profile." }),
       });
     }
 

@@ -15,6 +15,7 @@ import {
   rebuildGlobalMemoryProfile,
 } from "@/lib/server/chat-memory";
 import {
+  type ChatModel,
   parseSelectedModel,
 } from "@/lib/server/chat-prompt";
 import {
@@ -624,8 +625,8 @@ export async function POST(request: Request) {
         trialMessagesUsed: 0,
         trialMessagesRemaining: 0,
         creditsRemaining: 999999,
-        enforcedModel: null,
-        allowedModels: ["gpt-4o-mini", "gpt-4o", "gpt-4.1"],
+        enforcedModel: "gpt-4o",
+        allowedModels: ["gpt-4o"],
         creditsLocked: false,
         dailyCreditCap: null,
         dailyCreditsUsed: 0,
@@ -689,10 +690,9 @@ export async function POST(request: Request) {
     );
   }
 
-  const runtimeAllowedModels = intersectEnabledModels(
-    accessDecision.allowedModels,
-    aiRuntimeSettings.enabledModels
-  );
+  const runtimeAllowedModels: ChatModel[] = isAdminUnlimitedMode
+    ? ["gpt-4o"]
+    : intersectEnabledModels(accessDecision.allowedModels, aiRuntimeSettings.enabledModels);
 
   if (runtimeAllowedModels.length === 0) {
     return NextResponse.json(
