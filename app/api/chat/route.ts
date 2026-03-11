@@ -96,6 +96,9 @@ type MessageAttachment = {
   type: "image";
   url: string;
 };
+
+type OpenAiStreamEvent = Record<string, unknown>;
+type OpenAiResponseStream = AsyncIterable<OpenAiStreamEvent>;
 type OpenAiInputMessage =
   | {
       role: "system" | "user" | "assistant";
@@ -369,6 +372,121 @@ const parseMessageAttachments = (
   }
 
   return { attachments: parsed, valid: true };
+};
+
+const getOpenAiErrorMessage = (error: unknown) => {
+  if (!error || typeof error !== "object") {
+    return "Unknown OpenAI error.";
+  }
+
+  const maybeError = error as {
+    message?: unknown;
+    error?: { message?: unknown; type?: unknown; code?: unknown };
+    status?: unknown;
+  };
+  const nested = maybeError.error;
+  const message =
+    (typeof nested?.message === "string" ? nested.message : null) ??
+    (typeof maybeError.message === "string" ? maybeError.message : null) ??
+    "Unknown OpenAI error.";
+  const status =
+    typeof maybeError.status === "number" && Number.isFinite(maybeError.status)
+      ? maybeError.status
+      : null;
+  const code =
+    nested && typeof nested.code === "string" ? nested.code : null;
+
+  return status || code
+    ? `${message}${status ? ` (status ${status})` : ""}${code ? ` [${code}]` : ""}`
+    : message;
+};
+
+const isUnsupportedModelTuningError = (error: unknown) => {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+
+  const maybeError = error as {
+    message?: unknown;
+    status?: unknown;
+    error?: { message?: unknown };
+  };
+  const status =
+    typeof maybeError.status === "number" && Number.isFinite(maybeError.status)
+      ? maybeError.status
+      : null;
+  const rawMessage =
+    (maybeError.error && typeof maybeError.error.message === "string"
+      ? maybeError.error.message
+      : null) ??
+    (typeof maybeError.message === "string" ? maybeError.message : "");
+  const normalized = rawMessage.toLowerCase();
+
+  if (status !== 400) {
+    return false;
+  }
+
+  return (
+    normalized.includes("unsupported parameter") ||
+    normalized.includes("unknown parameter") ||
+    normalized.includes("not supported") ||
+    normalized.includes("temperature") ||
+    normalized.includes("top_p") ||
+    normalized.includes("frequency_penalty") ||
+    normalized.includes("presence_penalty") ||
+    normalized.includes("max_output_tokens")
+  );
+};
+
+const createResponseStreamWithFallback = async ({
+  openai,
+  model,
+  input,
+  aiRuntimeSettings,
+  signal,
+}: {
+  openai: OpenAI;
+  model: string;
+  input: OpenAiInputMessage[];
+  aiRuntimeSettings: {
+    temperature: number;
+    topP: number;
+    maxOutputTokens: number;
+    frequencyPenalty: number;
+    presencePenalty: number;
+  };
+  signal: AbortSignal;
+}): Promise<OpenAiResponseStream> => {
+  const fullPayload = {
+    model,
+    input,
+    temperature: aiRuntimeSettings.temperature,
+    top_p: aiRuntimeSettings.topP,
+    max_output_tokens: aiRuntimeSettings.maxOutputTokens,
+    frequency_penalty: aiRuntimeSettings.frequencyPenalty,
+    presence_penalty: aiRuntimeSettings.presencePenalty,
+    stream: true,
+  } as Record<string, unknown>;
+
+  try {
+    return (await openai.responses.create(fullPayload as never, {
+      signal,
+    })) as unknown as OpenAiResponseStream;
+  } catch (error) {
+    if (!isUnsupportedModelTuningError(error)) {
+      throw error;
+    }
+
+    const fallbackPayload = {
+      model,
+      input,
+      stream: true,
+    } as Record<string, unknown>;
+
+    return (await openai.responses.create(fallbackPayload as never, {
+      signal,
+    })) as unknown as OpenAiResponseStream;
+  }
 };
 export async function POST(request: Request) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -1227,21 +1345,13 @@ export async function POST(request: Request) {
               projection: initialProjection,
             });
 
-            const responseCreatePayload = {
+            const responseStream = await createResponseStreamWithFallback({
+              openai,
               model: selectedModel,
               input: openAiInput,
-              temperature: aiRuntimeSettings.temperature,
-              top_p: aiRuntimeSettings.topP,
-              max_output_tokens: aiRuntimeSettings.maxOutputTokens,
-              frequency_penalty: aiRuntimeSettings.frequencyPenalty,
-              presence_penalty: aiRuntimeSettings.presencePenalty,
-              stream: true,
-            } as Record<string, unknown>;
-
-            const responseStream = (await openai.responses.create(
-              responseCreatePayload as never,
-              { signal: request.signal }
-            )) as unknown as AsyncIterable<Record<string, unknown>>;
+              aiRuntimeSettings,
+              signal: request.signal,
+            });
 
             let streamedReply = "";
             let usageTokensFromProvider: {
@@ -1622,7 +1732,13 @@ export async function POST(request: Request) {
               },
             });
             await markAssistantError();
-            pushEvent({ type: "error", error: "Failed to generate response." });
+            const openAiErrorMessage = getOpenAiErrorMessage(error);
+            pushEvent({
+              type: "error",
+              error: isSuperAdminRole
+                ? `Model request failed (${selectedModel}): ${openAiErrorMessage}`
+                : "Failed to generate response.",
+            });
             pushEvent({ type: "done" });
             closeStream();
           }
