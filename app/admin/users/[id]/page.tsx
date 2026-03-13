@@ -48,6 +48,30 @@ type TotalsRecord = {
   token_cost_total_usd: number;
 };
 
+type JourneyRecord = {
+  last_seen_at: string | null;
+  inactive_days: number | null;
+  first_message_at: string | null;
+  last_message_at: string | null;
+  chat_messages_count: number;
+  chat_conversations_count: number;
+  arena_sessions_total: number;
+  arena_sessions_completed: number;
+  arena_multiplayer_total: number;
+  arena_multiplayer_completed: number;
+  arena_multiplayer_abandoned: number;
+  arena_multiplayer_waiting: number;
+  arena_multiplayer_active: number;
+  arena_abandon_rate_percent: number;
+  avg_queue_seconds: number;
+  avg_match_duration_seconds: number;
+  total_match_duration_seconds: number;
+  avg_score_difference: number;
+  game_modes_played: string[];
+  last_game_at: string | null;
+  top_topics: Array<{ topic: string; count: number }>;
+};
+
 type UserDetailResponse = {
   user?: UserRecord | null;
   profile?: Record<string, unknown> | null;
@@ -56,6 +80,7 @@ type UserDetailResponse = {
   subscriptions?: SubscriptionRecord[];
   ledger?: LedgerRecord[];
   timeline?: TimelineRecord[];
+  journey?: JourneyRecord;
   totals?: TotalsRecord;
   error?: string;
 };
@@ -295,6 +320,7 @@ export default function AdminUserDetailPage() {
   const ledgerRows = data.ledger ?? [];
   const timelineRows = data.timeline ?? [];
   const totals = data.totals;
+  const journey = data.journey;
   const stripeCustomerId = subscriptions[0]?.stripe_customer_id ?? null;
 
   return (
@@ -386,6 +412,91 @@ export default function AdminUserDetailPage() {
         <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
           <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">Token Usage</p>
           <p className="mt-2 text-xl font-semibold text-slate-100">{totals?.token_usage_total ?? 0}</p>
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+        <p className="text-sm font-medium text-slate-100">User journey metrics</p>
+        <p className="mt-1 text-xs text-slate-400">
+          Complete activity path per user across chat, arena sessions and multiplayer outcomes.
+        </p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">Last seen</p>
+            <p className="mt-1 text-xs text-slate-200">{formatDate(journey?.last_seen_at)}</p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">Inactive days</p>
+            <p className="mt-1 text-xs text-slate-200">{journey?.inactive_days ?? "-"}</p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">First chat message</p>
+            <p className="mt-1 text-xs text-slate-200">{formatDate(journey?.first_message_at)}</p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">Last chat message</p>
+            <p className="mt-1 text-xs text-slate-200">{formatDate(journey?.last_message_at)}</p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">Chat messages</p>
+            <p className="mt-1 text-xs text-slate-200">{journey?.chat_messages_count ?? 0}</p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">Chat conversations</p>
+            <p className="mt-1 text-xs text-slate-200">{journey?.chat_conversations_count ?? 0}</p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">Arena sessions</p>
+            <p className="mt-1 text-xs text-slate-200">
+              {journey?.arena_sessions_total ?? 0} total / {journey?.arena_sessions_completed ?? 0} completed
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">Last game</p>
+            <p className="mt-1 text-xs text-slate-200">{formatDate(journey?.last_game_at)}</p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">Multiplayer matches</p>
+            <p className="mt-1 text-xs text-slate-200">
+              {journey?.arena_multiplayer_total ?? 0} total / {journey?.arena_multiplayer_completed ?? 0} completed
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">Abandoned matches</p>
+            <p className="mt-1 text-xs text-slate-200">
+              {journey?.arena_multiplayer_abandoned ?? 0} ({journey?.arena_abandon_rate_percent ?? 0}%)
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">Queue and match duration</p>
+            <p className="mt-1 text-xs text-slate-200">
+              Queue avg {journey?.avg_queue_seconds ?? 0}s / Match avg {journey?.avg_match_duration_seconds ?? 0}s
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">Total arena time</p>
+            <p className="mt-1 text-xs text-slate-200">{journey?.total_match_duration_seconds ?? 0}s</p>
+          </div>
+        </div>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">Game modes played</p>
+            <p className="mt-1 text-xs text-slate-200">
+              {(journey?.game_modes_played ?? []).length > 0
+                ? (journey?.game_modes_played ?? []).join(", ")
+                : "-"}
+            </p>
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <p className="text-[11px] uppercase tracking-[0.12em] text-slate-500">Top topics played</p>
+            <p className="mt-1 text-xs text-slate-200">
+              {(journey?.top_topics ?? []).length > 0
+                ? (journey?.top_topics ?? [])
+                    .map((row) => `${row.topic} (${row.count})`)
+                    .join(", ")
+                : "-"}
+            </p>
+          </div>
         </div>
       </section>
 
